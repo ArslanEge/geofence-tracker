@@ -1,32 +1,32 @@
 # GeoFence Tracker
 
-Gercek zamanli arac/cihaz takibi ve geofencing platformu. Go ogrenmek ve
-portfolyo olarak sergilemek icin gelistiriliyor.
+Real-time vehicle/device tracking and geofencing platform. Built to learn Go
+and showcase as a portfolio project.
 
-## Durum: Faz 1 - proje iskeleti
+## Status: Phase 1 - project skeleton
 
 - backend/    -> Go (chi + pgx + sqlc), modular monolith
-- simulator/  -> Go, MQTT uzerinden sahte GPS verisi uretecek
+- simulator/  -> Go, will generate fake GPS data over MQTT
 - frontend/   -> React + TypeScript (MapLibre GL JS + Terra Draw)
-- migrations/ -> goose migration dosyalari
-- docker-compose.yml -> PostgreSQL+PostGIS ve Mosquitto (MQTT broker)
+- migrations/ -> goose migration files
+- docker-compose.yml -> PostgreSQL+PostGIS, Mosquitto (MQTT broker), backend, simulator
 
-## Calistirmak icin gereken araclar (henuz kurulu degil)
+## Tools required to run the project (not yet installed)
 
 - Go 1.23+        -> https://go.dev/dl/
 - Docker Desktop  -> https://www.docker.com/products/docker-desktop/
-- Node.js (kurulu)
+- Node.js (installed)
 
-## Fazlar
+## Phases
 
-| Faz | Icerik |
+| Phase | Content |
 |---|---|
-| 0 | Teknoloji kararlari |
-| 1 | Proje iskeleti (bu commit) |
-| 2 | Auth (kayit/giris, JWT) |
-| 3 | Device + Geofence CRUD, harita + polygon/rota cizimi |
-| 4 | Simulator + MQTT telemetri |
-| 5 | Canli takip (WebSocket) |
-| 6 | Geofence ihlal/alarm motoru |
-| 7 | Konum gecmisi |
+| 0 | Technology decisions |
+| 1 | Project skeleton (this commit) |
+| 2 | Auth (sign-up/sign-in, JWT) |
+| 3 | Device + Geofence CRUD, map + polygon/route drawing |
+| 4 | Simulator + MQTT telemetry |
+| 5 | Live tracking (WebSocket) |
+| 6 | Geofence violation/alarm engine |
+| 7 | Location history |
 | 8 | Polish + Hetzner deploy |
