@@ -1,26 +1,37 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"geofence-tracker/backend/internal/auth"
+	authdb "geofence-tracker/backend/internal/auth/db"
+	"geofence-tracker/backend/internal/config"
+	"geofence-tracker/backend/internal/server"
 )
 
 func main() {
-	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Use(middleware.Recoverer)
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	r.Get("/health", func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"ok"}`))
-	})
+	pool, err := pgxpool.New(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("unable to connect to database: %v", err)
+	}
+	defer pool.Close()
 
-	addr := ":8080"
-	log.Printf("geofence-tracker backend listening on %s", addr)
-	if err := http.ListenAndServe(addr, r); err != nil {
+	queries := authdb.New(pool)
+	authHandler := auth.NewHandler(queries, cfg.JWTSecret)
+
+	router := server.NewRouter(authHandler)
+
+	log.Printf("geofence-tracker backend listening on %s", cfg.Addr)
+	if err := http.ListenAndServe(cfg.Addr, router); err != nil {
 		log.Fatal(err)
 	}
 }

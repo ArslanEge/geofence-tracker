@@ -12,6 +12,11 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U geofence -d geofence"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   mosquitto:
     image: eclipse-mosquitto:2
@@ -21,15 +26,31 @@ services:
     volumes:
       - ./mosquitto/config:/mosquitto/config
 
+  migrate:
+    build: ./migrations
+    container_name: geofence-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: postgres://geofence:geofence@postgres:5432/geofence?sslmode=disable
+    command: ["up"]
+
   backend:
     build: ./backend
     container_name: geofence-backend
     depends_on:
-      - postgres
-      - mosquitto
+      migrate:
+        condition: service_completed_successfully
+      mosquitto:
+        condition: service_started
     environment:
       DATABASE_URL: postgres://geofence:geofence@postgres:5432/geofence?sslmode=disable
       MQTT_BROKER_URL: tcp://mosquitto:1883
+      JWT_SECRET: change-me-in-production
     ports:
       - "8080:8080"
 
