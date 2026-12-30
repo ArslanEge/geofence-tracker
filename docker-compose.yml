@@ -21,5 +21,25 @@ services:
     volumes:
       - ./mosquitto/config:/mosquitto/config
 
+  backend:
+    build: ./backend
+    container_name: geofence-backend
+    depends_on:
+      - postgres
+      - mosquitto
+    environment:
+      DATABASE_URL: postgres://geofence:geofence@postgres:5432/geofence?sslmode=disable
+      MQTT_BROKER_URL: tcp://mosquitto:1883
+    ports:
+      - "8080:8080"
+
+  simulator:
+    build: ./simulator
+    container_name: geofence-simulator
+    depends_on:
+      - mosquitto
+    environment:
+      MQTT_BROKER_URL: tcp://mosquitto:1883
+
 volumes:
   pgdata:
