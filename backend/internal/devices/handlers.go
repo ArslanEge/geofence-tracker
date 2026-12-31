@@ -2,6 +2,7 @@ package devices
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -16,10 +17,11 @@ import (
 // auth.UserIDFromContext.
 type Handler struct {
 	queries *db.Queries
+	sim     SimulatorControl
 }
 
-func NewHandler(queries *db.Queries) *Handler {
-	return &Handler{queries: queries}
+func NewHandler(queries *db.Queries, sim SimulatorControl) *Handler {
+	return &Handler{queries: queries, sim: sim}
 }
 
 type createRequest struct {
@@ -34,6 +36,23 @@ func writeJSON(w http.ResponseWriter, status int, body interface{}) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"error": message})
+}
+
+// userAndDeviceID reads the authenticated user and the {id} URL parameter.
+// On failure it has already written the error response and returns ok=false.
+func userAndDeviceID(w http.ResponseWriter, r *http.Request) (userID, deviceID uuid.UUID, ok bool) {
+	userID, ok = auth.UserIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthenticated")
+		return uuid.Nil, uuid.Nil, false
+	}
+
+	deviceID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid device id")
+		return uuid.Nil, uuid.Nil, false
+	}
+	return userID, deviceID, true
 }
 
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
@@ -75,15 +94,8 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
-	userID, ok := auth.UserIDFromContext(r.Context())
+	userID, id, ok := userAndDeviceID(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated")
-		return
-	}
-
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid device id")
 		return
 	}
 
@@ -97,21 +109,21 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
-	userID, ok := auth.UserIDFromContext(r.Context())
+	userID, id, ok := userAndDeviceID(w, r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "unauthenticated")
-		return
-	}
-
-	id, err := uuid.Parse(chi.URLParam(r, "id"))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid device id")
 		return
 	}
 
 	if err := h.queries.DeleteDevice(r.Context(), id, userID); err != nil {
 		writeError(w, http.StatusNotFound, "device not found")
 		return
+	}
+
+	// The device is gone, so its simulation must stop too. A failure here
+	// is only logged: the delete itself succeeded, and the next backend
+	// start re-syncs every device's state with the simulator anyway.
+	if err := h.sim.Clear(id); err != nil {
+		log.Printf("devices: could not clear simulator command for deleted device %s: %v", id, err)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

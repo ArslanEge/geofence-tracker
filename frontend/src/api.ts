@@ -1,14 +1,26 @@
 import { API_BASE_URL } from './config';
-import type { Device, Geofence, GeoJSONPolygon } from './types';
+import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon, SimAction } from './types';
 
 function authHeaders(token: string): HeadersInit {
   return { Authorization: `Bearer ${token}` };
 }
 
+// ApiError keeps the HTTP status so callers can react to it (e.g. a 401
+// means the token expired and the user must sign in again).
+export class ApiError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 async function handle<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error ?? `Request failed with status ${res.status}`);
+    throw new ApiError(res.status, body.error ?? `Request failed with status ${res.status}`);
   }
   if (res.status === 204) {
     return undefined as T;
@@ -52,6 +64,32 @@ export async function deleteDevice(token: string, id: string): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/devices/${id}`, {
     method: 'DELETE',
     headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+export async function setDeviceRoute(
+  token: string,
+  id: string,
+  route: GeoJSONLineString,
+): Promise<Device> {
+  const res = await fetch(`${API_BASE_URL}/devices/${id}/route`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify({ route }),
+  });
+  return handle(res);
+}
+
+export async function controlSimulation(
+  token: string,
+  id: string,
+  action: SimAction,
+): Promise<Device> {
+  const res = await fetch(`${API_BASE_URL}/devices/${id}/simulation`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify({ action }),
   });
   return handle(res);
 }

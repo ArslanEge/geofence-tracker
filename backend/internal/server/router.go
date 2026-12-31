@@ -35,6 +35,8 @@ func NewRouter(authHandler *auth.Handler, devicesHandler *devices.Handler, geofe
 			r.Get("/", devicesHandler.List)
 			r.Get("/{id}", devicesHandler.Get)
 			r.Delete("/{id}", devicesHandler.Delete)
+			r.Put("/{id}/route", devicesHandler.SetRoute)
+			r.Post("/{id}/simulation", devicesHandler.Simulation)
 		})
 
 		r.Route("/geofences", func(r chi.Router) {

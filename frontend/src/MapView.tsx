@@ -4,40 +4,78 @@ import type { Map as MapLibreMap, GeoJSONSource } from 'maplibre-gl';
 import { MaplibreTerradrawControl } from '@watergis/maplibre-gl-terradraw';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '@watergis/maplibre-gl-terradraw/dist/maplibre-gl-terradraw.css';
-import type { Geofence, GeoJSONPolygon } from './types';
+import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon } from './types';
 
 interface MapViewProps {
   geofences: Geofence[];
+  devices: Device[];
+  selectedDeviceId: string | null;
   onPolygonDrawn: (area: GeoJSONPolygon) => void;
+  onRouteDrawn: (route: GeoJSONLineString) => void;
 }
 
 const GEOFENCES_SOURCE_ID = 'geofences';
+const ROUTES_SOURCE_ID = 'routes';
+const POSITIONS_SOURCE_ID = 'positions';
 
-export default function MapView({ geofences, onPolygonDrawn }: MapViewProps) {
+export default function MapView({
+  geofences,
+  devices,
+  selectedDeviceId,
+  onPolygonDrawn,
+  onRouteDrawn,
+}: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const loadedRef = useRef(false);
 
   // Refs so the map's event handlers (set up once, below) always see the
-  // latest props/state without needing to be re-created on every render.
-  const geofencesRef = useRef(geofences);
-  geofencesRef.current = geofences;
-  const onPolygonDrawnRef = useRef(onPolygonDrawn);
-  onPolygonDrawnRef.current = onPolygonDrawn;
+  // latest props without needing to be re-created on every render.
+  const propsRef = useRef({ geofences, devices, selectedDeviceId, onPolygonDrawn, onRouteDrawn });
+  // Declared before the other effects, so it runs first after each render.
+  useEffect(() => {
+    propsRef.current = { geofences, devices, selectedDeviceId, onPolygonDrawn, onRouteDrawn };
+  });
 
-  function syncGeofenceSource() {
-    const map = mapRef.current;
-    if (!map || !loadedRef.current) return;
+  function setSourceData(id: string, features: GeoJSON.Feature[]) {
+    const source = mapRef.current?.getSource(id) as GeoJSONSource | undefined;
+    source?.setData({ type: 'FeatureCollection', features });
+  }
 
-    const source = map.getSource(GEOFENCES_SOURCE_ID) as GeoJSONSource | undefined;
-    source?.setData({
-      type: 'FeatureCollection',
-      features: geofencesRef.current.map((g) => ({
+  function syncSources() {
+    if (!mapRef.current || !loadedRef.current) return;
+    const { geofences, devices, selectedDeviceId } = propsRef.current;
+
+    setSourceData(
+      GEOFENCES_SOURCE_ID,
+      geofences.map((g) => ({
         type: 'Feature',
         properties: { name: g.name },
         geometry: g.area,
       })),
-    });
+    );
+
+    setSourceData(
+      ROUTES_SOURCE_ID,
+      devices
+        .filter((d) => d.route !== null)
+        .map((d) => ({
+          type: 'Feature',
+          properties: { name: d.name, selected: d.id === selectedDeviceId },
+          geometry: d.route as GeoJSONLineString,
+        })),
+    );
+
+    setSourceData(
+      POSITIONS_SOURCE_ID,
+      devices
+        .filter((d) => d.last_lat !== null && d.last_lon !== null)
+        .map((d) => ({
+          type: 'Feature',
+          properties: { name: d.name, selected: d.id === selectedDeviceId },
+          geometry: { type: 'Point', coordinates: [d.last_lon as number, d.last_lat as number] },
+        })),
+    );
   }
 
   // Create the map once on mount.
@@ -47,16 +85,15 @@ export default function MapView({ geofences, onPolygonDrawn }: MapViewProps) {
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: 'https://tiles.openfreemap.org/styles/liberty',
-      center: [0, 20],
-      zoom: 2,
+      center: [13.405, 52.52],
+      zoom: 11,
     });
     mapRef.current = map;
 
     map.on('load', () => {
-      map.addSource(GEOFENCES_SOURCE_ID, {
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
-      });
+      const empty: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+      map.addSource(GEOFENCES_SOURCE_ID, { type: 'geojson', data: empty });
       map.addLayer({
         id: 'geofences-fill',
         type: 'fill',
@@ -70,11 +107,39 @@ export default function MapView({ geofences, onPolygonDrawn }: MapViewProps) {
         paint: { 'line-color': '#2563eb', 'line-width': 2 },
       });
 
+      // Device routes: the selected device's route is highlighted.
+      map.addSource(ROUTES_SOURCE_ID, { type: 'geojson', data: empty });
+      map.addLayer({
+        id: 'routes-line',
+        type: 'line',
+        source: ROUTES_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['case', ['get', 'selected'], '#ea580c', '#6b7280'],
+          'line-width': ['case', ['get', 'selected'], 4, 2],
+          'line-dasharray': [2, 1],
+        },
+      });
+
+      // Last known device positions.
+      map.addSource(POSITIONS_SOURCE_ID, { type: 'geojson', data: empty });
+      map.addLayer({
+        id: 'positions-circle',
+        type: 'circle',
+        source: POSITIONS_SOURCE_ID,
+        paint: {
+          'circle-radius': ['case', ['get', 'selected'], 8, 6],
+          'circle-color': ['case', ['get', 'selected'], '#ea580c', '#16a34a'],
+          'circle-stroke-color': '#ffffff',
+          'circle-stroke-width': 2,
+        },
+      });
+
       loadedRef.current = true;
-      syncGeofenceSource();
+      syncSources();
 
       const drawControl = new MaplibreTerradrawControl({
-        modes: ['polygon', 'select', 'delete'],
+        modes: ['polygon', 'linestring', 'select', 'delete'],
       });
       map.addControl(drawControl, 'top-left');
 
@@ -83,12 +148,18 @@ export default function MapView({ geofences, onPolygonDrawn }: MapViewProps) {
         if (context.action !== 'draw') return;
 
         const feature = terraDraw.getSnapshotFeature(id);
-        if (feature && feature.geometry.type === 'Polygon') {
-          onPolygonDrawnRef.current(feature.geometry as GeoJSONPolygon);
-          // The backend is the source of truth once saved; remove the local
-          // draft so it isn't shown twice while the save request is in flight.
-          terraDraw.removeFeatures([id]);
+        if (!feature) return;
+
+        if (feature.geometry.type === 'Polygon') {
+          propsRef.current.onPolygonDrawn(feature.geometry as GeoJSONPolygon);
+        } else if (feature.geometry.type === 'LineString') {
+          propsRef.current.onRouteDrawn(feature.geometry as GeoJSONLineString);
+        } else {
+          return;
         }
+        // The backend is the source of truth once saved; remove the local
+        // draft so it isn't drawn twice.
+        terraDraw.removeFeatures([id]);
       });
     });
 
@@ -100,12 +171,11 @@ export default function MapView({ geofences, onPolygonDrawn }: MapViewProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Whenever the saved geofence list changes (new one added, one deleted),
-  // redraw the "geofences" layer on the map.
+  // Redraw the data layers whenever geofences, devices or the selection change.
   useEffect(() => {
-    syncGeofenceSource();
+    syncSources();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geofences]);
+  }, [geofences, devices, selectedDeviceId]);
 
   return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
 }

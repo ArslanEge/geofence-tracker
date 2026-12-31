@@ -5,6 +5,8 @@ package db
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,38 +21,73 @@ func New(pool *pgxpool.Pool) *Queries {
 	return &Queries{pool: pool}
 }
 
+// deviceColumns is the column list every query below returns, in the order
+// scanDevice expects. The route comes back as GeoJSON text (or NULL).
+const deviceColumns = `id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
+       last_lat, last_lon, last_seen_at, created_at`
+
+// rowScanner is satisfied by both pgx.Row (single row) and pgx.Rows (one
+// row of a result set), so scanDevice works for both.
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanDevice(row rowScanner) (Device, error) {
+	var d Device
+	var route *string
+	err := row.Scan(&d.ID, &d.UserID, &d.Name, &route, &d.SimStatus,
+		&d.LastLat, &d.LastLon, &d.LastSeenAt, &d.CreatedAt)
+	if err != nil {
+		return d, err
+	}
+	if route != nil {
+		d.Route = json.RawMessage(*route)
+	}
+	return d, nil
+}
+
 const createDevice = `
 INSERT INTO devices (user_id, name)
 VALUES ($1, $2)
-RETURNING id, user_id, name, created_at
-`
+RETURNING ` + deviceColumns
 
 func (q *Queries) CreateDevice(ctx context.Context, userID uuid.UUID, name string) (Device, error) {
-	row := q.pool.QueryRow(ctx, createDevice, userID, name)
-
-	var d Device
-	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.CreatedAt)
-	return d, err
+	return scanDevice(q.pool.QueryRow(ctx, createDevice, userID, name))
 }
 
 const listDevicesByUser = `
-SELECT id, user_id, name, created_at
+SELECT ` + deviceColumns + `
 FROM devices
 WHERE user_id = $1
 ORDER BY created_at DESC
 `
 
 func (q *Queries) ListDevicesByUser(ctx context.Context, userID uuid.UUID) ([]Device, error) {
-	rows, err := q.pool.Query(ctx, listDevicesByUser, userID)
+	return q.queryDevices(ctx, listDevicesByUser, userID)
+}
+
+const listAllDevices = `
+SELECT ` + deviceColumns + `
+FROM devices
+`
+
+// ListAllDevices is not scoped to a user. It is only used at backend
+// startup to re-publish every device's simulation state to the simulator.
+func (q *Queries) ListAllDevices(ctx context.Context) ([]Device, error) {
+	return q.queryDevices(ctx, listAllDevices)
+}
+
+func (q *Queries) queryDevices(ctx context.Context, query string, args ...any) ([]Device, error) {
+	rows, err := q.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	var devices []Device
+	devices := []Device{}
 	for rows.Next() {
-		var d Device
-		if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.CreatedAt); err != nil {
+		d, err := scanDevice(rows)
+		if err != nil {
 			return nil, err
 		}
 		devices = append(devices, d)
@@ -59,17 +96,13 @@ func (q *Queries) ListDevicesByUser(ctx context.Context, userID uuid.UUID) ([]De
 }
 
 const getDevice = `
-SELECT id, user_id, name, created_at
+SELECT ` + deviceColumns + `
 FROM devices
 WHERE id = $1 AND user_id = $2
 `
 
 func (q *Queries) GetDevice(ctx context.Context, id, userID uuid.UUID) (Device, error) {
-	row := q.pool.QueryRow(ctx, getDevice, id, userID)
-
-	var d Device
-	err := row.Scan(&d.ID, &d.UserID, &d.Name, &d.CreatedAt)
-	return d, err
+	return scanDevice(q.pool.QueryRow(ctx, getDevice, id, userID))
 }
 
 const deleteDevice = `
@@ -79,6 +112,50 @@ WHERE id = $1 AND user_id = $2
 
 func (q *Queries) DeleteDevice(ctx context.Context, id, userID uuid.UUID) error {
 	tag, err := q.pool.Exec(ctx, deleteDevice, id, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+const setDeviceRoute = `
+UPDATE devices
+SET route = ST_SetSRID(ST_GeomFromGeoJSON($3), 4326)
+WHERE id = $1 AND user_id = $2
+RETURNING ` + deviceColumns
+
+// SetDeviceRoute stores a GeoJSON LineString as the device's route. The
+// column is GEOMETRY(LINESTRING), so Postgres itself rejects any other
+// geometry type.
+func (q *Queries) SetDeviceRoute(ctx context.Context, id, userID uuid.UUID, routeGeoJSON string) (Device, error) {
+	return scanDevice(q.pool.QueryRow(ctx, setDeviceRoute, id, userID, routeGeoJSON))
+}
+
+const setDeviceSimStatus = `
+UPDATE devices
+SET sim_status = $3
+WHERE id = $1 AND user_id = $2
+RETURNING ` + deviceColumns
+
+func (q *Queries) SetDeviceSimStatus(ctx context.Context, id, userID uuid.UUID, status string) (Device, error) {
+	return scanDevice(q.pool.QueryRow(ctx, setDeviceSimStatus, id, userID, status))
+}
+
+const updateDevicePosition = `
+UPDATE devices
+SET last_lat = $2, last_lon = $3, last_seen_at = $4
+WHERE id = $1
+`
+
+// UpdateDevicePosition records a device's latest known position. It is
+// called by internal/telemetry whenever an MQTT telemetry message arrives,
+// not by any HTTP handler - there is no "owning user" check here because a
+// device's telemetry stream doesn't go through a user's auth token.
+func (q *Queries) UpdateDevicePosition(ctx context.Context, id uuid.UUID, lat, lon float64, seenAt time.Time) error {
+	tag, err := q.pool.Exec(ctx, updateDevicePosition, id, lat, lon, seenAt)
 	if err != nil {
 		return err
 	}

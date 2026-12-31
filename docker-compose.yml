@@ -60,6 +60,9 @@ services:
     depends_on:
       - mosquitto
     environment:
+      # The simulator only talks MQTT, like a real GPS device would: it gets
+      # its routes and start/pause/stop commands from the backend over the
+      # broker, and never touches the database.
       MQTT_BROKER_URL: tcp://mosquitto:1883
 
 volumes:
