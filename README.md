@@ -3,11 +3,11 @@
 Real-time vehicle/device tracking and geofencing platform. Built to learn Go
 and showcase as a portfolio project.
 
-## Status: Phase 2 - auth (register/login, JWT)
+## Status: Phase 3 (backend) - device + geofence CRUD
 
 - backend/    -> Go (chi + pgx + sqlc), modular monolith
 - simulator/  -> Go, will generate fake GPS data over MQTT
-- frontend/   -> React + TypeScript (MapLibre GL JS + Terra Draw)
+- frontend/   -> React + TypeScript (MapLibre GL JS + Terra Draw) - map/drawing UI not wired up yet
 - migrations/ -> goose migration files, applied automatically by the `migrate` service
 - docker-compose.yml -> PostgreSQL+PostGIS, Mosquitto (MQTT broker), goose migrations, backend, simulator
 
@@ -17,14 +17,29 @@ and showcase as a portfolio project.
 - Docker Desktop  -> https://www.docker.com/products/docker-desktop/
 - Node.js (installed)
 
+## API so far
+
+All `/devices` and `/geofences` routes require `Authorization: Bearer <token>`.
+
+- `POST /auth/register` - { email, password } -> { token }
+- `POST /auth/login` - { email, password } -> { token }
+- `POST /devices` - { name } -> device
+- `GET /devices` - list the authenticated user's devices
+- `GET /devices/{id}` - get one device
+- `DELETE /devices/{id}` - delete a device
+- `POST /geofences` - { name, area: GeoJSON polygon } -> geofence
+- `GET /geofences` - list the authenticated user's geofences
+- `GET /geofences/{id}` - get one geofence
+- `DELETE /geofences/{id}` - delete a geofence
+
 ## Phases
 
 | Phase | Content |
 |---|---|
 | 0 | Technology decisions |
 | 1 | Project skeleton |
-| 2 | Auth (sign-up/sign-in, JWT) - this commit |
-| 3 | Device + Geofence CRUD, map + polygon/route drawing |
+| 2 | Auth (sign-up/sign-in, JWT) |
+| 3 | Device + Geofence CRUD, map + polygon/route drawing - backend done, frontend next |
 | 4 | Simulator + MQTT telemetry |
 | 5 | Live tracking (WebSocket) |
 | 6 | Geofence violation/alarm engine |

@@ -10,6 +10,10 @@ import (
 	"geofence-tracker/backend/internal/auth"
 	authdb "geofence-tracker/backend/internal/auth/db"
 	"geofence-tracker/backend/internal/config"
+	"geofence-tracker/backend/internal/devices"
+	devicesdb "geofence-tracker/backend/internal/devices/db"
+	"geofence-tracker/backend/internal/geofence"
+	geofencedb "geofence-tracker/backend/internal/geofence/db"
 	"geofence-tracker/backend/internal/server"
 )
 
@@ -25,10 +29,11 @@ func main() {
 	}
 	defer pool.Close()
 
-	queries := authdb.New(pool)
-	authHandler := auth.NewHandler(queries, cfg.JWTSecret)
+	authHandler := auth.NewHandler(authdb.New(pool), cfg.JWTSecret)
+	devicesHandler := devices.NewHandler(devicesdb.New(pool))
+	geofenceHandler := geofence.NewHandler(geofencedb.New(pool))
 
-	router := server.NewRouter(authHandler)
+	router := server.NewRouter(authHandler, devicesHandler, geofenceHandler, cfg.JWTSecret)
 
 	log.Printf("geofence-tracker backend listening on %s", cfg.Addr)
 	if err := http.ListenAndServe(cfg.Addr, router); err != nil {

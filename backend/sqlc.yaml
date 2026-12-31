@@ -9,3 +9,21 @@ sql:
         out: "internal/auth/db"
         sql_package: "pgx/v5"
         emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/devices/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/devices/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/geofence/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/geofence/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
