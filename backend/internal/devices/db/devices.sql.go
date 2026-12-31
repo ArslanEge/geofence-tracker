@@ -148,19 +148,17 @@ const updateDevicePosition = `
 UPDATE devices
 SET last_lat = $2, last_lon = $3, last_seen_at = $4
 WHERE id = $1
+RETURNING user_id
 `
 
-// UpdateDevicePosition records a device's latest known position. It is
-// called by internal/telemetry whenever an MQTT telemetry message arrives,
-// not by any HTTP handler - there is no "owning user" check here because a
-// device's telemetry stream doesn't go through a user's auth token.
-func (q *Queries) UpdateDevicePosition(ctx context.Context, id uuid.UUID, lat, lon float64, seenAt time.Time) error {
-	tag, err := q.pool.Exec(ctx, updateDevicePosition, id, lat, lon, seenAt)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
-	return nil
+// UpdateDevicePosition records a device's latest known position and returns
+// the device's owner, so the caller can push the update to that user's
+// browsers. It is called by internal/telemetry whenever an MQTT telemetry
+// message arrives, not by any HTTP handler - there is no "owning user"
+// check here because a device's telemetry stream doesn't go through a
+// user's auth token. Returns pgx.ErrNoRows if the device doesn't exist.
+func (q *Queries) UpdateDevicePosition(ctx context.Context, id uuid.UUID, lat, lon float64, seenAt time.Time) (uuid.UUID, error) {
+	var userID uuid.UUID
+	err := q.pool.QueryRow(ctx, updateDevicePosition, id, lat, lon, seenAt).Scan(&userID)
+	return userID, err
 }

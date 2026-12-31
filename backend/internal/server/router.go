@@ -14,12 +14,16 @@ import (
 // NewRouter builds the backend's HTTP router with every route mounted.
 // jwtSecret is needed here (not just inside authHandler) because it also
 // configures auth.Middleware, which protects the devices/geofences routes.
-func NewRouter(authHandler *auth.Handler, devicesHandler *devices.Handler, geofenceHandler *geofence.Handler, jwtSecret string) http.Handler {
+func NewRouter(authHandler *auth.Handler, devicesHandler *devices.Handler, geofenceHandler *geofence.Handler, wsHandler http.Handler, jwtSecret string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
 	r.Get("/health", healthHandler)
+
+	// The WebSocket authenticates with its first message (see
+	// internal/realtime), so it sits outside the Bearer-token group below.
+	r.Method(http.MethodGet, "/ws", wsHandler)
 
 	r.Route("/auth", func(r chi.Router) {
 		r.Post("/register", authHandler.Register)

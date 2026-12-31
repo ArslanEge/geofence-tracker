@@ -40,7 +40,8 @@ WHERE id = $1 AND user_id = $2
 RETURNING id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
           last_lat, last_lon, last_seen_at, created_at;
 
--- name: UpdateDevicePosition :exec
+-- name: UpdateDevicePosition :one
 UPDATE devices
 SET last_lat = $2, last_lon = $3, last_seen_at = $4
-WHERE id = $1;
+WHERE id = $1
+RETURNING user_id;

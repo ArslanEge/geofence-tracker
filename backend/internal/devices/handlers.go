@@ -10,18 +10,31 @@ import (
 
 	"geofence-tracker/backend/internal/auth"
 	"geofence-tracker/backend/internal/devices/db"
+	"geofence-tracker/backend/internal/realtime"
 )
+
+// Notifier pushes an event to one user's browsers. *realtime.Hub
+// implements it. It keeps every open tab in sync, e.g. a device started in
+// one tab shows as running in the others.
+type Notifier interface {
+	Send(userID uuid.UUID, ev realtime.Event)
+}
 
 // Handler wires HTTP endpoints to device storage. Every endpoint is scoped
 // to the authenticated user, read from the request context by
 // auth.UserIDFromContext.
 type Handler struct {
-	queries *db.Queries
-	sim     SimulatorControl
+	queries  *db.Queries
+	sim      SimulatorControl
+	notifier Notifier
 }
 
-func NewHandler(queries *db.Queries, sim SimulatorControl) *Handler {
-	return &Handler{queries: queries, sim: sim}
+func NewHandler(queries *db.Queries, sim SimulatorControl, notifier Notifier) *Handler {
+	return &Handler{queries: queries, sim: sim, notifier: notifier}
+}
+
+func (h *Handler) notifyUpdated(d db.Device) {
+	h.notifier.Send(d.UserID, realtime.Event{Type: realtime.EventDeviceUpdated, Data: d})
 }
 
 type createRequest struct {
@@ -74,6 +87,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.notifyUpdated(device)
 	writeJSON(w, http.StatusCreated, device)
 }
 
@@ -126,5 +140,9 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		log.Printf("devices: could not clear simulator command for deleted device %s: %v", id, err)
 	}
 
+	h.notifier.Send(userID, realtime.Event{
+		Type: realtime.EventDeviceDeleted,
+		Data: realtime.DeviceDeletedData{DeviceID: id},
+	})
 	w.WriteHeader(http.StatusNoContent)
 }

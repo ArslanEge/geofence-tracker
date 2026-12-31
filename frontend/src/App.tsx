@@ -4,9 +4,24 @@ import MapView from './MapView';
 import DevicesPanel from './DevicesPanel';
 import GeofencesPanel from './GeofencesPanel';
 import * as api from './api';
+import { connectRealtime } from './realtime';
+import type { ConnectionState, ServerEvent } from './realtime';
 import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon, SimAction } from './types';
 
 const TOKEN_STORAGE_KEY = 'geofence_tracker_token';
+
+const CONNECTION_LABELS: Record<ConnectionState, { text: string; color: string }> = {
+  connecting: { text: 'Connecting...', color: '#d97706' },
+  live: { text: 'Live', color: '#16a34a' },
+  reconnecting: { text: 'Reconnecting...', color: '#dc2626' },
+};
+
+// Inserts the device, or replaces it if it is already in the list.
+function upsert(devices: Device[], device: Device): Device[] {
+  return devices.some((d) => d.id === device.id)
+    ? devices.map((d) => (d.id === device.id ? device : d))
+    : [device, ...devices];
+}
 
 function App() {
   const [token, setToken] = useState<string | null>(() =>
@@ -15,6 +30,7 @@ function App() {
   const [devices, setDevices] = useState<Device[]>([]);
   const [geofences, setGeofences] = useState<Geofence[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [connection, setConnection] = useState<ConnectionState>('connecting');
   const [error, setError] = useState<string | null>(null);
 
   const handleLogout = useCallback(() => {
@@ -56,6 +72,42 @@ function App() {
       .catch((err) => handleError(err, 'Could not load geofences'));
   }, [token, loadDevices, handleError]);
 
+  // Live updates over WebSocket while signed in.
+  useEffect(() => {
+    if (!token) return;
+
+    function handleEvent(event: ServerEvent) {
+      switch (event.type) {
+        case 'ready':
+          // (Re)connected: reload once to catch anything missed while offline.
+          loadDevices();
+          break;
+        case 'position': {
+          const { device_id, lat, lon, timestamp } = event.data;
+          setDevices((prev) =>
+            prev.map((d) =>
+              d.id === device_id ? { ...d, last_lat: lat, last_lon: lon, last_seen_at: timestamp } : d,
+            ),
+          );
+          break;
+        }
+        case 'device_updated':
+          setDevices((prev) => upsert(prev, event.data));
+          break;
+        case 'device_deleted':
+          setDevices((prev) => prev.filter((d) => d.id !== event.data.device_id));
+          break;
+      }
+    }
+
+    // The returned close function doubles as this effect's cleanup.
+    return connectRealtime(token, {
+      onEvent: handleEvent,
+      onStateChange: setConnection,
+      onAuthFailed: handleLogout,
+    });
+  }, [token, loadDevices, handleLogout]);
+
   function handleAuthenticated(newToken: string) {
     localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
     setToken(newToken);
@@ -63,7 +115,7 @@ function App() {
   }
 
   function replaceDevice(updated: Device) {
-    setDevices((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+    setDevices((prev) => upsert(prev, updated));
   }
 
   async function handlePolygonDrawn(area: GeoJSONPolygon) {
@@ -129,6 +181,9 @@ function App() {
           <h2 style={{ fontSize: 18, margin: 0 }}>GeoFence Tracker</h2>
           <button onClick={handleLogout}>Log out</button>
         </div>
+        <div style={{ fontSize: 12, color: CONNECTION_LABELS[connection].color, marginTop: 4 }}>
+          ● {CONNECTION_LABELS[connection].text}
+        </div>
         {error && <p style={{ color: 'red' }}>{error}</p>}
         <DevicesPanel
           token={token}
@@ -137,7 +192,6 @@ function App() {
           onSelect={setSelectedDeviceId}
           onDevicesChange={setDevices}
           onSimulation={handleSimulation}
-          onRefresh={loadDevices}
         />
         <hr style={{ margin: '16px 0' }} />
         <GeofencesPanel token={token} geofences={geofences} onGeofencesChange={setGeofences} />

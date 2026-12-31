@@ -42,18 +42,23 @@ export default function MapView({
     source?.setData({ type: 'FeatureCollection', features });
   }
 
-  function syncSources() {
+  function syncGeofences() {
     if (!mapRef.current || !loadedRef.current) return;
-    const { geofences, devices, selectedDeviceId } = propsRef.current;
-
     setSourceData(
       GEOFENCES_SOURCE_ID,
-      geofences.map((g) => ({
+      propsRef.current.geofences.map((g) => ({
         type: 'Feature',
         properties: { name: g.name },
         geometry: g.area,
       })),
     );
+  }
+
+  // Runs on every live position update, so it only touches the two
+  // device-related sources.
+  function syncDevices() {
+    if (!mapRef.current || !loadedRef.current) return;
+    const { devices, selectedDeviceId } = propsRef.current;
 
     setSourceData(
       ROUTES_SOURCE_ID,
@@ -136,7 +141,8 @@ export default function MapView({
       });
 
       loadedRef.current = true;
-      syncSources();
+      syncGeofences();
+      syncDevices();
 
       const drawControl = new MaplibreTerradrawControl({
         modes: ['polygon', 'linestring', 'select', 'delete'],
@@ -171,11 +177,15 @@ export default function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Redraw the data layers whenever geofences, devices or the selection change.
   useEffect(() => {
-    syncSources();
+    syncGeofences();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [geofences, devices, selectedDeviceId]);
+  }, [geofences]);
+
+  useEffect(() => {
+    syncDevices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [devices, selectedDeviceId]);
 
   return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
 }

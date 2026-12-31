@@ -10,7 +10,6 @@ interface DevicesPanelProps {
   onSelect: (id: string | null) => void;
   onDevicesChange: (devices: Device[]) => void;
   onSimulation: (id: string, action: SimAction) => void;
-  onRefresh: () => void;
 }
 
 const STATUS_COLORS: Record<SimStatus, string> = {
@@ -26,7 +25,6 @@ export default function DevicesPanel({
   onSelect,
   onDevicesChange,
   onSimulation,
-  onRefresh,
 }: DevicesPanelProps) {
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -57,12 +55,7 @@ export default function DevicesPanel({
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h3>Devices</h3>
-        <button onClick={onRefresh} title="Reload devices and their last positions">
-          Refresh
-        </button>
-      </div>
+      <h3>Devices</h3>
       <p style={{ fontSize: 12, color: '#666', margin: '0 0 8px' }}>
         Select a device, then draw its route with the line tool on the map.
       </p>

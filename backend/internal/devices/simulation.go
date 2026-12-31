@@ -169,11 +169,14 @@ func (h *Handler) Simulation(w http.ResponseWriter, r *http.Request) {
 	h.respondAfterSync(w, device)
 }
 
-// respondAfterSync pushes the device's new state to the simulator and
-// writes the response. If the broker can't be reached, the change is still
-// saved (the database is the source of truth and is re-synced on the next
-// backend start), but the client is told the simulator didn't get it.
+// respondAfterSync pushes the device's new state to the simulator and to
+// the user's open browsers, then writes the response. If the broker can't
+// be reached, the change is still saved (the database is the source of
+// truth and is re-synced when the backend reconnects), but the client is
+// told the simulator didn't get it.
 func (h *Handler) respondAfterSync(w http.ResponseWriter, device db.Device) {
+	h.notifyUpdated(device)
+
 	if err := syncDevice(h.sim, device); err != nil {
 		log.Printf("devices: could not notify simulator about device %s: %v", device.ID, err)
 		writeError(w, http.StatusBadGateway, "saved, but the simulator could not be reached")

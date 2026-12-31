@@ -12,6 +12,8 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
+        // Also forward WebSocket upgrades (/api/ws -> backend /ws).
+        ws: true,
         rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },

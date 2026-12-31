@@ -1,6 +1,7 @@
 // Package telemetry receives devices' position updates over MQTT
-// (published by the simulator today, by real GPS hardware later) and keeps
-// each device's latest known position up to date in Postgres.
+// (published by the simulator today, by real GPS hardware later), keeps
+// each device's latest known position up to date in Postgres, and pushes
+// every position to the owner's open browsers.
 package telemetry
 
 import (
@@ -15,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	devicesdb "geofence-tracker/backend/internal/devices/db"
+	"geofence-tracker/backend/internal/realtime"
 )
 
 // topicFilter matches every device's telemetry topic at once: "+" is MQTT's
@@ -32,13 +34,21 @@ type payload struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
-// Subscriber writes incoming telemetry to the devices table.
-type Subscriber struct {
-	devices *devicesdb.Queries
+// Notifier pushes an event to one user's browsers. *realtime.Hub
+// implements it; tests can pass a fake.
+type Notifier interface {
+	Send(userID uuid.UUID, ev realtime.Event)
 }
 
-func NewSubscriber(devices *devicesdb.Queries) *Subscriber {
-	return &Subscriber{devices: devices}
+// Subscriber writes incoming telemetry to the devices table and forwards it
+// to the browser.
+type Subscriber struct {
+	devices  *devicesdb.Queries
+	notifier Notifier
+}
+
+func NewSubscriber(devices *devicesdb.Queries, notifier Notifier) *Subscriber {
+	return &Subscriber{devices: devices, notifier: notifier}
 }
 
 // Subscribe registers the telemetry subscription on client. It is meant to
@@ -72,9 +82,16 @@ func (s *Subscriber) handleMessage(topic string, raw []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	if err := s.devices.UpdateDevicePosition(ctx, deviceID, p.Lat, p.Lon, p.Timestamp); err != nil {
+	userID, err := s.devices.UpdateDevicePosition(ctx, deviceID, p.Lat, p.Lon, p.Timestamp)
+	if err != nil {
 		log.Printf("telemetry: could not update device %s: %v", deviceID, err)
+		return
 	}
+
+	s.notifier.Send(userID, realtime.Event{
+		Type: realtime.EventPosition,
+		Data: realtime.PositionData{DeviceID: deviceID, Lat: p.Lat, Lon: p.Lon, Timestamp: p.Timestamp},
+	})
 }
 
 // deviceIDFromTopic pulls the UUID out of "devices/<uuid>/telemetry".
