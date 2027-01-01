@@ -12,6 +12,8 @@ import (
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"geofence-tracker/backend/internal/activity"
+	activitydb "geofence-tracker/backend/internal/activity/db"
 	"geofence-tracker/backend/internal/alarms"
 	alarmsdb "geofence-tracker/backend/internal/alarms/db"
 	"geofence-tracker/backend/internal/auth"
@@ -20,11 +22,15 @@ import (
 	"geofence-tracker/backend/internal/config"
 	"geofence-tracker/backend/internal/devices"
 	devicesdb "geofence-tracker/backend/internal/devices/db"
+	"geofence-tracker/backend/internal/fieldstats"
+	fieldstatsdb "geofence-tracker/backend/internal/fieldstats/db"
 	"geofence-tracker/backend/internal/geofence"
 	geofencedb "geofence-tracker/backend/internal/geofence/db"
 	"geofence-tracker/backend/internal/history"
 	historydb "geofence-tracker/backend/internal/history/db"
 	"geofence-tracker/backend/internal/realtime"
+	"geofence-tracker/backend/internal/reports"
+	reportsdb "geofence-tracker/backend/internal/reports/db"
 	"geofence-tracker/backend/internal/server"
 	"geofence-tracker/backend/internal/simcontrol"
 	"geofence-tracker/backend/internal/telemetry"
@@ -80,13 +86,24 @@ func main() {
 	}
 	defer mqttClient.Disconnect(250)
 
+	// Raises a "no_signal" alert when a running machine goes quiet. A
+	// missing message can't trigger anything, so this checks on a timer.
+	go alarms.WatchSignal(ctx, pool, hub)
+
+	activityQueries := activitydb.New(pool)
+	activityLog := activity.NewLog(activityQueries)
+	fieldStatsQueries := fieldstatsdb.New(pool)
+
 	router := server.NewRouter(server.Handlers{
-		Auth:      auth.NewHandler(authdb.New(pool), cfg.JWTSecret),
-		Devices:   devices.NewHandler(devicesQueries, simcontrol.NewPublisher(mqttClient), hub),
-		Geofences: geofence.NewHandler(geofencedb.New(pool)),
-		Alarms:    alarms.NewHandler(alarmsdb.New(pool)),
-		History:   history.NewHandler(historydb.New(pool)),
-		WebSocket: realtime.Handler(hub, cfg.JWTSecret),
+		Auth:       auth.NewHandler(authdb.New(pool), cfg.JWTSecret),
+		Devices:    devices.NewHandler(devicesQueries, simcontrol.NewPublisher(mqttClient), hub, activityLog),
+		Geofences:  geofence.NewHandler(geofencedb.New(pool), activityLog),
+		FieldStats: fieldstats.NewHandler(fieldStatsQueries),
+		Alarms:     alarms.NewHandler(alarmsdb.New(pool), hub, activityLog),
+		History:    history.NewHandler(historydb.New(pool)),
+		Reports:    reports.NewHandler(reportsdb.New(pool), devicesQueries, fieldStatsQueries),
+		Activity:   activity.NewHandler(activityQueries),
+		WebSocket:  realtime.Handler(hub, cfg.JWTSecret),
 	}, cfg.JWTSecret)
 
 	srv := &http.Server{

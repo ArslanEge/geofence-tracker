@@ -11,12 +11,12 @@ import (
 )
 
 const insertPosition = `
-INSERT INTO positions (device_id, lat, lon, recorded_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO positions (device_id, lat, lon, recorded_at, speed_kmh)
+VALUES ($1, $2, $3, $4, $5)
 `
 
-func (q *Queries) InsertPosition(ctx context.Context, deviceID uuid.UUID, lat, lon float64, at time.Time) error {
-	_, err := q.db.Exec(ctx, insertPosition, deviceID, lat, lon, at)
+func (q *Queries) InsertPosition(ctx context.Context, deviceID uuid.UUID, lat, lon float64, at time.Time, speedKmh *float64) error {
+	_, err := q.db.Exec(ctx, insertPosition, deviceID, lat, lon, at, speedKmh)
 	return err
 }
 
@@ -31,9 +31,9 @@ func (q *Queries) DeviceBelongsToUser(ctx context.Context, deviceID, userID uuid
 }
 
 const listPositions = `
-SELECT lat, lon, recorded_at
+SELECT lat, lon, recorded_at, speed_kmh
 FROM (
-    SELECT lat, lon, recorded_at,
+    SELECT lat, lon, recorded_at, speed_kmh,
            row_number() OVER (ORDER BY recorded_at) AS rn,
            count(*) OVER () AS total
     FROM positions
@@ -57,7 +57,7 @@ func (q *Queries) ListPositions(ctx context.Context, deviceID uuid.UUID, from, t
 	points := []Point{}
 	for rows.Next() {
 		var p Point
-		if err := rows.Scan(&p.Lat, &p.Lon, &p.RecordedAt); err != nil {
+		if err := rows.Scan(&p.Lat, &p.Lon, &p.RecordedAt, &p.SpeedKmh); err != nil {
 			return nil, err
 		}
 		points = append(points, p)

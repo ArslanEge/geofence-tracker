@@ -98,10 +98,21 @@ export default function AppDataProvider({ token, email, onLogout, children }: Ap
           loadAlarms();
           break;
         case 'position': {
-          const { device_id, lat, lon, timestamp } = event.data;
+          const p = event.data;
           setDevices((prev) =>
             prev.map((d) =>
-              d.id === device_id ? { ...d, last_lat: lat, last_lon: lon, last_seen_at: timestamp } : d,
+              d.id === p.device_id
+                ? {
+                    ...d,
+                    last_lat: p.lat,
+                    last_lon: p.lon,
+                    last_seen_at: p.timestamp,
+                    last_speed_kmh: p.speed_kmh,
+                    last_heading_deg: p.heading_deg,
+                    status: p.status,
+                    route_progress: p.route_progress,
+                  }
+                : d,
             ),
           );
           break;
@@ -120,6 +131,12 @@ export default function AppDataProvider({ token, email, onLogout, children }: Ap
           const alarm = event.data;
           setAlarms((prev) => [alarm, ...prev.filter((a) => a.id !== alarm.id)]);
           setLatestAlarm(alarm);
+          break;
+        }
+        case 'alarms_reviewed': {
+          const reviewed = new Set(event.data.ids);
+          const at = event.data.reviewed_at;
+          setAlarms((prev) => prev.map((a) => (reviewed.has(a.id) ? { ...a, reviewed_at: a.reviewed_at ?? at } : a)));
           break;
         }
       }

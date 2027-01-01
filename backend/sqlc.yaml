@@ -45,3 +45,30 @@ sql:
         out: "internal/history/db"
         sql_package: "pgx/v5"
         emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/fieldstats/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/fieldstats/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/reports/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/reports/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/activity/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/activity/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true

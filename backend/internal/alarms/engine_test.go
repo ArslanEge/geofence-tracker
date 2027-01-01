@@ -2,6 +2,7 @@ package alarms
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -55,6 +56,53 @@ func TestDiff(t *testing.T) {
 			for _, g := range exited {
 				if !wantExited[g.ID] {
 					t.Errorf("unexpected exit for %s", g.Name)
+				}
+			}
+		})
+	}
+}
+
+func ptrF(v float64) *float64 { return &v }
+func ptrI(v int32) *int32     { return &v }
+
+func TestCheckRules(t *testing.T) {
+	entered := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	field := db.GeofenceRef{ID: uuid.New(), Name: "North field", SpeedLimitKmh: ptrF(20), MaxStayMinutes: ptrI(30)}
+	visit := db.OpenVisit{VisitID: 1, Geofence: field, EnteredAt: entered}
+
+	cases := []struct {
+		name  string
+		visit db.OpenVisit
+		speed *float64
+		at    time.Time
+		want  []string
+	}{
+		{"within every rule", visit, ptrF(18), entered.Add(10 * time.Minute), nil},
+		{"too fast", visit, ptrF(25), entered.Add(10 * time.Minute), []string{db.KindSpeed}},
+		{"speed unknown is never too fast", visit, nil, entered.Add(time.Minute), nil},
+		{"stayed too long", visit, ptrF(10), entered.Add(31 * time.Minute), []string{db.KindMaxStay}},
+		{"both at once", visit, ptrF(40), entered.Add(45 * time.Minute), []string{db.KindSpeed, db.KindMaxStay}},
+		{
+			"each rule fires once per visit",
+			db.OpenVisit{VisitID: 1, Geofence: field, EnteredAt: entered, SpeedAlerted: true, MaxStayAlerted: true},
+			ptrF(40), entered.Add(45 * time.Minute), nil,
+		},
+		{
+			"a field without rules never breaks one",
+			db.OpenVisit{VisitID: 2, Geofence: db.GeofenceRef{ID: uuid.New(), Name: "Orchard"}, EnteredAt: entered},
+			ptrF(90), entered.Add(10 * time.Hour), nil,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := checkRules(c.visit, Position{SpeedKmh: c.speed, At: c.at})
+			if len(got) != len(c.want) {
+				t.Fatalf("got %v, want kinds %v", got, c.want)
+			}
+			for i, b := range got {
+				if b.kind != c.want[i] {
+					t.Errorf("breach %d: got %s, want %s", i, b.kind, c.want[i])
 				}
 			}
 		})

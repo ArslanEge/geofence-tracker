@@ -5,6 +5,7 @@ const PILL_STYLES: Record<MachineStatus, string> = {
   working: 'bg-primary-soft text-on-primary-soft',
   paused: 'bg-paused-soft text-paused-text',
   stopped: 'bg-stopped-soft text-ink-soft',
+  no_signal: 'bg-danger-soft text-danger-text',
 };
 
 export function StatusDot({ status, size = 8 }: { status: MachineStatus; size?: number }) {

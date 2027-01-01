@@ -4,12 +4,20 @@ import Card from '../components/Card';
 import EmptyState from '../components/EmptyState';
 import { useAppData } from '../data/context';
 import PageHeader from '../layout/PageHeader';
-import { ALERT_COLORS, ALERT_LABELS } from '../lib/alerts';
+import { ALERT_COLORS, ALERT_LABELS, describeAlertAction } from '../lib/alerts';
 import { countWord, formatDayLabel, formatTime, plural, startOfDay } from '../lib/format';
 import type { Alarm, AlarmKind } from '../lib/types';
 import { useNow } from '../lib/useNow';
 
-const KIND_FILTERS: (AlarmKind | 'all')[] = ['all', 'enter', 'exit'];
+const KIND_FILTERS: (AlarmKind | 'all')[] = ['all', 'enter', 'exit', 'speed', 'max_stay', 'no_signal'];
+
+const PILL_TEXT: Record<AlarmKind, string> = {
+  enter: '#166534',
+  exit: '#92400E',
+  speed: '#B91C1C',
+  max_stay: '#B91C1C',
+  no_signal: '#B91C1C',
+};
 
 function groupByDay(alarms: Alarm[]): { label: string; items: Alarm[] }[] {
   const groups: { label: string; items: Alarm[] }[] = [];
@@ -118,7 +126,7 @@ export default function AlertsPage() {
                           </time>
                           <span
                             className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[12px] font-semibold"
-                            style={{ background: `${ALERT_COLORS[a.kind]}1F`, color: a.kind === 'enter' ? '#166534' : '#92400E' }}
+                            style={{ background: `${ALERT_COLORS[a.kind]}1F`, color: PILL_TEXT[a.kind] }}
                           >
                             <span className="size-1.5 rounded-full" style={{ background: ALERT_COLORS[a.kind] }} />
                             {ALERT_LABELS[a.kind]}
@@ -127,7 +135,7 @@ export default function AlertsPage() {
                             <Link to={`/machines/${a.device_id}`} className="font-semibold text-ink no-underline hover:text-primary hover:underline">
                               {a.device_name}
                             </Link>{' '}
-                            {a.kind === 'enter' ? 'entered' : 'left'} {a.geofence_name}.
+                            {describeAlertAction(a)}
                           </span>
                           <Link
                             to={`/history?machine=${a.device_id}`}

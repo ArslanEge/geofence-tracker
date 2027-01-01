@@ -15,8 +15,22 @@ project.
   WebSocket, and every open tab stays in sync
 - **Geofence alarms**: an alarm is raised when a device enters or leaves one
   of your geofences, shown instantly on the map and kept in an alarm list
-- **Location history**: every position is stored; show any device's track
-  for the last 15 minutes up to 24 hours (API: up to 7 days)
+- **Location history and replay**: every position is stored with its
+  speed; replay any machine's track for the last 15 minutes up to 24 hours
+  (API: up to 7 days)
+- **Live metrics**: speed and heading from consecutive positions, progress
+  along the route, and a "no signal" status for running machines that go
+  quiet for 30 seconds
+- **Field analytics**: field area in hectares, which machines are inside,
+  every visit with its duration, hour-by-hour occupancy, a timeline of who
+  was in which field, and how much of each field was worked (the track
+  widened by the machine's working width, intersected with the field)
+- **Field rules**: a speed limit and a maximum stay per field raise an alert
+  once per visit; a machine that stops reporting raises a no-signal alert
+- **Reviewing and activity**: alerts can be marked as reviewed (one or all),
+  and an activity log records what each user did
+- **Dashboard and reports**: one request returns the day's figures; the
+  daily report is available as JSON or as a CSV download
 - **Accounts**: sign-up and sign-in with JWT; every user only sees their own
   devices, geofences, alarms and history
 
@@ -69,8 +83,13 @@ owns one area:
 | `devices` | device CRUD, routes, start/pause/stop |
 | `geofence` | geofence CRUD (PostGIS polygons) |
 | `telemetry` | MQTT subscriber; processes each position in one transaction |
-| `alarms` | enter/exit detection and the alarm list |
+| `geo` | distance, heading and speed between two positions |
+| `alarms` | visits, enter/exit and rule alerts, the no-signal watcher, reviewing |
+| `fieldstats` | coverage, visits per field, hourly occupancy, timeline |
+| `reports` | dashboard summary, daily report (JSON and CSV) |
+| `activity` | the activity log |
 | `history` | stored positions, track API |
+| `timerange` | the `since`/`until` parameters of the statistics endpoints |
 | `realtime` | WebSocket hub that pushes events to the browser |
 | `simcontrol` | retained MQTT commands for the simulator |
 | `broker` | the shared MQTT connection |
@@ -117,7 +136,9 @@ cd backend && go test ./...
 cd simulator && go test ./...
 ```
 
-Unit tests cover the alarm enter/exit logic, route validation, the simulator
+Unit tests cover the alarm enter/exit logic and the field rules, speed and
+heading, machine status, visit and hourly summaries, the report and its CSV
+format, time-range parsing, route and rule validation, the simulator
 commands, the WebSocket hub and handler (auth, per-user delivery, dropping
 slow clients) and the simulator's geometry (distances, positions along a
 route).
@@ -132,18 +153,33 @@ All routes except `/auth/*`, `/health` and `/ws` require
 | `POST /auth/register` | `{ email, password }` | `{ token }` |
 | `POST /auth/login` | `{ email, password }` | `{ token }` |
 | `POST /devices` | `{ name }` | device |
-| `GET /devices` | | the user's devices, with route, simulation status and last position |
+| `GET /devices` | | the user's devices, with route, simulation status, last position, speed, heading, route progress and status (`working`, `paused`, `stopped`, `no_signal`) |
 | `GET /devices/{id}` | | device |
+| `PATCH /devices/{id}` | `{ name?, kind?, working_width_m? }` | device |
 | `DELETE /devices/{id}` | | 204; also stops its simulation |
 | `PUT /devices/{id}/route` | `{ route: GeoJSON LineString }` | device |
 | `POST /devices/{id}/simulation` | `{ action: "start" \| "pause" \| "stop" }` | device |
-| `GET /devices/{id}/history` | `?from=&to=` (RFC 3339; default: last hour; max 7 days) | `{ device_id, from, to, points: [{ lat, lon, timestamp }] }`, thinned to about 2000 points |
+| `GET /devices/{id}/history` | `?from=&to=` (RFC 3339; default: last hour; max 7 days) | `{ device_id, from, to, points: [{ lat, lon, timestamp, speed_kmh }] }`, thinned to about 2000 points |
 | `POST /geofences` | `{ name, area: GeoJSON Polygon }` | geofence |
-| `GET /geofences` | | the user's geofences |
+| `GET /geofences` | | the user's geofences, with rules, area in hectares and machines inside |
 | `GET /geofences/{id}` | | geofence |
 | `DELETE /geofences/{id}` | | 204; also deletes its alarms |
-| `GET /alarms` | `?limit=` (default 50, max 200) | newest alarms first |
+| `PUT /geofences/{id}/rules` | `{ speed_limit_kmh, max_stay_minutes }` (null turns a rule off) | geofence |
+| `GET /geofences/coverage` | `?since=&until=` | hectares worked per field |
+| `GET /geofences/{id}/coverage` | `?since=&until=` | hectares worked and the worked area as GeoJSON |
+| `GET /geofences/{id}/activity` | `?since=&until=` | visits, time inside per machine, machine minutes per hour |
+| `GET /timeline` | `?since=&until=` | visits grouped by machine |
+| `GET /alarms` | `?kind=&reviewed=&device_id=&geofence_id=&limit=` (default 50, max 200) | newest alarms first |
+| `POST /alarms/{id}/review` | | alarm |
+| `POST /alarms/review` | | `{ reviewed }`: marks every unreviewed alarm |
+| `GET /dashboard` | `?since=&until=` | machines by status, alerts by kind and hour, distance per machine, fields and hectares worked |
+| `GET /reports/daily` | `?since=&until=&format=json\|csv` | per machine: distance, moving time, average and top speed, time in fields, alerts |
+| `GET /activity` | `?limit=&before=` | the user's activity log, newest first |
 | `GET /ws` | | WebSocket for live updates (see below) |
+
+`since` and `until` are RFC 3339 times. `until` defaults to now and `since`
+to the start of that UTC day; the frontend sends its own local midnight, so
+"today" is the user's day. A range can be at most 31 days.
 
 ### Live updates (WebSocket)
 
@@ -154,10 +190,11 @@ sent as the first message instead:
 |---|---|
 | browser -> server | `{"type":"auth","token":"<JWT>"}` (first message, within 10 s) |
 | server -> browser | `{"type":"ready"}` - authenticated; the browser reloads its data |
-| server -> browser | `{"type":"position","data":{"device_id","lat","lon","timestamp"}}` |
-| server -> browser | `{"type":"device_updated","data":<device>}` - created, new route, start/pause/stop |
+| server -> browser | `{"type":"position","data":{"device_id","lat","lon","timestamp","speed_kmh","heading_deg","status","route_progress"}}` |
+| server -> browser | `{"type":"device_updated","data":<device>}` - created, edited, new route, start/pause/stop, signal lost |
 | server -> browser | `{"type":"device_deleted","data":{"device_id"}}` |
-| server -> browser | `{"type":"alarm","data":<alarm>}` - a device entered or left a geofence |
+| server -> browser | `{"type":"alarm","data":<alarm>}` - a new alert |
+| server -> browser | `{"type":"alarms_reviewed","data":{"ids","reviewed_at"}}` |
 
 A missing or invalid token closes the connection with code 1008, and the
 frontend signs the user out. Each user only receives events about their own
@@ -181,19 +218,40 @@ broker, so the commands survive a Mosquitto restart too.
 
 ## How alarms work
 
-Every geofence of a user applies to all of that user's devices. The table
-`device_geofence_state` remembers which geofences each device is inside.
-For every new position the backend asks PostGIS which geofences contain the
-point (`ST_Contains`, using a GIST index) and compares the answer with that
-table: a geofence that is new in the answer is an **enter**, one that
-disappeared is an **exit**. So a device that stays inside a field raises
-one alarm, not one per position.
+Every field of a user applies to all of that user's machines. Each stay of
+a machine in a field is a row in `geofence_visits`; a visit without
+`exited_at` means the machine is inside right now. For every new position
+the backend asks PostGIS which fields contain the point (`ST_Contains`,
+using a GIST index) and compares the answer with the open visits: a field
+that is new in the answer opens a visit and raises an **enter**, one that
+disappeared closes its visit and raises an **exit**. So a machine that stays
+inside a field raises one alarm, not one per position.
+
+While a visit is open, the field's rules are checked on every position: a
+**speed** alert when the machine is faster than the field's speed limit,
+and a **max_stay** alert when it has been inside longer than allowed. Each
+fires at most once per visit. The speed comes from the distance and time
+between the machine's last two positions (`internal/geo`).
+
+A missing message can't trigger anything, so a watcher checks every 10
+seconds for running machines that have not reported for 30 seconds and
+raises a **no_signal** alert, once per outage.
 
 Positions are processed concurrently, one goroutine per MQTT message. The
-transaction that handles a position starts by updating the device's row,
-which locks that row until the transaction commits. Two positions of the same
-device are therefore always evaluated one after the other, so the same
-crossing can't raise two alarms.
+transaction that handles a position starts by reading the device's previous
+position with `FOR UPDATE`, which locks the device's row until the
+transaction commits. Two positions of the same device are therefore always
+evaluated one after the other, so the same crossing can't raise two alarms.
+
+## How coverage works
+
+A machine's positions in the time range are joined into lines, split
+wherever it was silent for more than 2 minutes or jumped faster than 150
+km/h, so no line is drawn across ground it never drove. Each line is widened
+by half the machine's working width on each side (`ST_Buffer` on geography,
+in metres), all of them are merged, and the result is intersected with each
+field. The worked share is that area over the field's area, both measured
+on the earth's surface.
 
 ## Phases
 
@@ -208,3 +266,7 @@ crossing can't raise two alarms.
 | 6 | Geofence enter/exit alarm engine |
 | 7 | Location history |
 | 8 | Production build (Caddy), configuration via `.env`, graceful shutdown |
+| 9 | Live metrics: speed, heading, route progress, no-signal status, machine kind and working width, dashboard |
+| 10 | Field analytics: visits, area, coverage, hourly occupancy, timeline |
+| 11 | Field rules (speed limit, maximum stay), no-signal alerts, reviewing alerts, activity log |
+| 12 | Reports: speed in the history, daily report as JSON and CSV |

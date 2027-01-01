@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"geofence-tracker/backend/internal/activity"
 	"geofence-tracker/backend/internal/devices/db"
 	"geofence-tracker/backend/internal/simcontrol"
 )
@@ -108,6 +109,7 @@ func (h *Handler) SetRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.record(r, activity.RouteSet, device)
 	h.respondAfterSync(w, device)
 }
 
@@ -139,22 +141,22 @@ func (h *Handler) Simulation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var next string
+	var next, action string
 	switch req.Action {
 	case "start":
 		if current.Route == nil {
 			writeError(w, http.StatusConflict, "draw a route for this device first")
 			return
 		}
-		next = db.SimStatusRunning
+		next, action = db.SimStatusRunning, activity.SimulationStarted
 	case "pause":
 		if current.SimStatus != db.SimStatusRunning {
 			writeError(w, http.StatusConflict, "only a running simulation can be paused")
 			return
 		}
-		next = db.SimStatusPaused
+		next, action = db.SimStatusPaused, activity.SimulationPaused
 	case "stop":
-		next = db.SimStatusStopped
+		next, action = db.SimStatusStopped, activity.SimulationStopped
 	default:
 		writeError(w, http.StatusBadRequest, `action must be "start", "pause" or "stop"`)
 		return
@@ -166,6 +168,7 @@ func (h *Handler) Simulation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.record(r, action, device)
 	h.respondAfterSync(w, device)
 }
 

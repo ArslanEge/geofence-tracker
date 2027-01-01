@@ -1,7 +1,13 @@
-// Package alarms raises an alarm whenever a device crosses one of its
-// owner's geofences: "enter" when it moves inside, "exit" when it leaves.
+// Package alarms raises alerts about a user's machines:
 //
-// Every user's geofences apply to all of that user's devices.
+//   - "enter" / "exit" when a machine crosses one of the user's fields
+//   - "speed" when it goes faster than a field's speed limit
+//   - "max_stay" when it stays in a field longer than the field allows
+//   - "no_signal" when a running machine stops reporting (see signal.go)
+//
+// Every user's fields apply to all of that user's machines. Each stay of a
+// machine in a field is recorded as a visit (geofence_visits); the rules
+// fire at most once per visit.
 package alarms
 
 import (
@@ -21,10 +27,13 @@ type Position struct {
 	Lat        float64
 	Lon        float64
 	At         time.Time
+	// SpeedKmh is nil when the speed could not be worked out.
+	SpeedKmh *float64
 }
 
-// Evaluate compares p with the geofences the device was inside before,
-// records every crossing and returns the new alarms (with names filled in).
+// Evaluate compares p with the fields the device was inside before, opens
+// and closes visits, checks the field rules and returns the new alarms
+// (with names filled in).
 //
 // It must run in the same transaction that stored the position (see
 // internal/telemetry): that transaction holds a lock on the device's row,
@@ -35,54 +44,117 @@ func Evaluate(ctx context.Context, q *db.Queries, p Position) ([]db.Alarm, error
 	if err != nil {
 		return nil, err
 	}
-	before, err := q.ListDeviceGeofenceState(ctx, p.DeviceID)
+	open, err := q.ListOpenVisits(ctx, p.DeviceID)
 	if err != nil {
 		return nil, err
 	}
 
+	before := make([]db.GeofenceRef, len(open))
+	for i, v := range open {
+		before[i] = v.Geofence
+	}
 	entered, exited := diff(before, inside)
 	alarms := []db.Alarm{}
 
-	for _, g := range entered {
-		if err := q.EnterGeofence(ctx, p.DeviceID, g.ID, p.At); err != nil {
+	exitedIDs := make(map[uuid.UUID]bool, len(exited))
+	for _, g := range exited {
+		exitedIDs[g.ID] = true
+	}
+	// The visits that are still open after this position.
+	current := []db.OpenVisit{}
+	for _, v := range open {
+		if !exitedIDs[v.Geofence.ID] {
+			current = append(current, v)
+			continue
+		}
+		if err := q.EndVisit(ctx, v.VisitID, p.At); err != nil {
 			return nil, err
 		}
-		a, err := record(ctx, q, p, g, db.KindEnter)
+		a, err := record(ctx, q, p, &v.Geofence, db.KindExit, nil)
 		if err != nil {
 			return nil, err
 		}
 		alarms = append(alarms, a)
 	}
 
-	for _, g := range exited {
-		if err := q.ExitGeofence(ctx, p.DeviceID, g.ID); err != nil {
+	for _, g := range entered {
+		visitID, err := q.StartVisit(ctx, p.DeviceID, g.ID, p.At)
+		if err != nil {
 			return nil, err
 		}
-		a, err := record(ctx, q, p, g, db.KindExit)
+		a, err := record(ctx, q, p, &g, db.KindEnter, nil)
 		if err != nil {
 			return nil, err
 		}
 		alarms = append(alarms, a)
+		current = append(current, db.OpenVisit{VisitID: visitID, Geofence: g, EnteredAt: p.At})
+	}
+
+	for _, v := range current {
+		for _, b := range checkRules(v, p) {
+			a, err := record(ctx, q, p, &v.Geofence, b.kind, &b.value)
+			if err != nil {
+				return nil, err
+			}
+			alarms = append(alarms, a)
+			mark := q.MarkVisitSpeedAlerted
+			if b.kind == db.KindMaxStay {
+				mark = q.MarkVisitMaxStayAlerted
+			}
+			if err := mark(ctx, v.VisitID); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	return alarms, nil
 }
 
-func record(ctx context.Context, q *db.Queries, p Position, g db.GeofenceRef, kind string) (db.Alarm, error) {
-	a, err := q.CreateAlarm(ctx, db.CreateAlarmParams{
+// breach is a rule that was broken during a visit.
+type breach struct {
+	kind  string
+	value float64
+}
+
+// checkRules returns the field rules the position breaks that have not
+// been reported for this visit yet.
+func checkRules(v db.OpenVisit, p Position) []breach {
+	var out []breach
+	g := v.Geofence
+	if g.SpeedLimitKmh != nil && p.SpeedKmh != nil && !v.SpeedAlerted && *p.SpeedKmh > *g.SpeedLimitKmh {
+		out = append(out, breach{db.KindSpeed, *p.SpeedKmh})
+	}
+	if g.MaxStayMinutes != nil && !v.MaxStayAlerted {
+		inside := p.At.Sub(v.EnteredAt)
+		if inside > time.Duration(*g.MaxStayMinutes)*time.Minute {
+			out = append(out, breach{db.KindMaxStay, inside.Minutes()})
+		}
+	}
+	return out
+}
+
+func record(ctx context.Context, q *db.Queries, p Position, g *db.GeofenceRef, kind string, value *float64) (db.Alarm, error) {
+	params := db.CreateAlarmParams{
 		UserID:     p.UserID,
 		DeviceID:   p.DeviceID,
-		GeofenceID: g.ID,
 		Kind:       kind,
+		Value:      value,
 		Lat:        p.Lat,
 		Lon:        p.Lon,
 		OccurredAt: p.At,
-	})
+	}
+	if g != nil {
+		params.GeofenceID = &g.ID
+	}
+	a, err := q.CreateAlarm(ctx, params)
 	if err != nil {
 		return a, err
 	}
 	a.DeviceName = p.DeviceName
-	a.GeofenceName = g.Name
+	if g != nil {
+		name := g.Name
+		a.GeofenceName = &name
+	}
 	return a, nil
 }
 

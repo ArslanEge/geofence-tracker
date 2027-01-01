@@ -18,4 +18,13 @@ type Geofence struct {
 	Name      string          `json:"name"`
 	Area      json.RawMessage `json:"area"`
 	CreatedAt time.Time       `json:"created_at"`
+	// Rules; nil means the rule is off.
+	SpeedLimitKmh  *float64 `json:"speed_limit_kmh"`
+	MaxStayMinutes *int32   `json:"max_stay_minutes"`
+	// AreaHa is the field's area in hectares, measured on the earth's
+	// surface (PostGIS geography), not in degrees.
+	AreaHa float64 `json:"area_ha"`
+	// MachinesInside counts the machines inside the field right now (open
+	// visits, see internal/alarms).
+	MachinesInside int64 `json:"machines_inside"`
 }

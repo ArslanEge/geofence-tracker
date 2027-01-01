@@ -10,4 +10,6 @@ type Point struct {
 	Lat        float64   `json:"lat"`
 	Lon        float64   `json:"lon"`
 	RecordedAt time.Time `json:"timestamp"`
+	// SpeedKmh is nil for the first position and after long gaps.
+	SpeedKmh *float64 `json:"speed_kmh"`
 }

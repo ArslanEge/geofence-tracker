@@ -16,7 +16,7 @@ import { useNow } from '../lib/useNow';
 import MapFrame from '../map/MapFrame';
 import MapLegend from '../map/MapLegend';
 
-const STATUS_RANK = { working: 0, paused: 1, stopped: 2 } as const;
+const STATUS_RANK = { no_signal: 0, working: 1, paused: 2, stopped: 3 } as const;
 
 function StatCard({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -63,7 +63,7 @@ export default function DashboardPage() {
   const now = useNow();
 
   const counts = countByStatus(devices);
-  const out = counts.working + counts.paused;
+  const out = counts.working + counts.paused + counts.no_signal;
   const alerts = alertCounts(alarms, alarmsTruncated, now);
   const maxHourly = Math.max(1, ...alerts.hourly);
   const inAField = devices.filter((d) => fieldsContaining(d, geofences).length > 0);
@@ -122,6 +122,7 @@ export default function DashboardPage() {
             )}
             <p className="m-0 text-[12.5px] text-muted">
               {counts.working} working, {counts.paused} paused, {counts.stopped} stopped
+              {counts.no_signal > 0 && `, ${counts.no_signal} with no signal`}
             </p>
           </StatCard>
 
@@ -141,7 +142,8 @@ export default function DashboardPage() {
             </div>
             <p className="m-0 text-[12.5px] text-muted">
               {alerts.today.filter((a) => a.kind === 'enter').length} entered,{' '}
-              {alerts.today.filter((a) => a.kind === 'exit').length} left
+              {alerts.today.filter((a) => a.kind === 'exit').length} left,{' '}
+              {alerts.today.filter((a) => a.kind !== 'enter' && a.kind !== 'exit').length} rule alerts
               {alerts.yesterdayComplete && `, ${alerts.yesterday} yesterday`}
             </p>
           </StatCard>

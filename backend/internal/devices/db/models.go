@@ -17,6 +17,9 @@ const (
 	SimStatusPaused  = "paused"
 )
 
+// Machine kinds stored in devices.kind. They are labels only.
+var Kinds = []string{"tractor", "harvester", "sprayer", "seeder", "mower", "drone", "other"}
+
 type Device struct {
 	ID     uuid.UUID `json:"id"`
 	UserID uuid.UUID `json:"user_id"`
@@ -32,4 +35,17 @@ type Device struct {
 	LastLon    *float64   `json:"last_lon"`
 	LastSeenAt *time.Time `json:"last_seen_at"`
 	CreatedAt  time.Time  `json:"created_at"`
+
+	Kind          string  `json:"kind"`
+	WorkingWidthM float64 `json:"working_width_m"`
+	// Speed and direction between the last two positions (see
+	// internal/geo); nil until they can be worked out.
+	LastSpeedKmh   *float64 `json:"last_speed_kmh"`
+	LastHeadingDeg *float64 `json:"last_heading_deg"`
+	// RouteProgress is how far along its route the machine is, from 0 at
+	// the first point to 1 at the last (PostGIS ST_LineLocatePoint). nil
+	// without a route or a position.
+	RouteProgress *float64 `json:"route_progress"`
+	// Status is worked out when the device is read, see StatusOf.
+	Status string `json:"status"`
 }

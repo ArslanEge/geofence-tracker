@@ -8,6 +8,10 @@ export interface PositionUpdate {
   lat: number;
   lon: number;
   timestamp: string;
+  speed_kmh: number | null;
+  heading_deg: number | null;
+  status: Device['status'];
+  route_progress: number | null;
 }
 
 export type ServerEvent =
@@ -15,7 +19,8 @@ export type ServerEvent =
   | { type: 'position'; data: PositionUpdate }
   | { type: 'device_updated'; data: Device }
   | { type: 'device_deleted'; data: { device_id: string } }
-  | { type: 'alarm'; data: Alarm };
+  | { type: 'alarm'; data: Alarm }
+  | { type: 'alarms_reviewed'; data: { ids: string[]; reviewed_at: string } };
 
 export type ConnectionState = 'connecting' | 'live' | 'reconnecting';
 

@@ -1,8 +1,9 @@
 // Package telemetry receives devices' position updates over MQTT
 // (published by the simulator today, by real GPS hardware later). For each
-// position it updates the device, records it in the history, checks the
-// geofences for alarms (see ingest.go), and pushes the position and any
-// alarms to the owner's open browsers.
+// position it works out the speed and heading, updates the device, records
+// it in the history, checks the fields and their rules for alarms (see
+// ingest.go), and pushes the position and any alarms to the owner's open
+// browsers.
 package telemetry
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	devicesdb "geofence-tracker/backend/internal/devices/db"
 	"geofence-tracker/backend/internal/realtime"
 )
 
@@ -96,10 +98,22 @@ func (s *Subscriber) handleMessage(topic string, raw []byte) {
 	userID := result.owner.UserID
 	s.notifier.Send(userID, realtime.Event{
 		Type: realtime.EventPosition,
-		Data: realtime.PositionData{DeviceID: deviceID, Lat: p.Lat, Lon: p.Lon, Timestamp: p.Timestamp},
+		Data: realtime.PositionData{
+			DeviceID:      deviceID,
+			Lat:           p.Lat,
+			Lon:           p.Lon,
+			Timestamp:     p.Timestamp,
+			SpeedKmh:      result.motion.SpeedKmh,
+			HeadingDeg:    result.owner.HeadingDeg,
+			Status:        devicesdb.StatusOf(result.owner.SimStatus, &p.Timestamp, p.Timestamp),
+			RouteProgress: result.owner.RouteProgress,
+		},
 	})
+	if result.owner.SignalWasLost {
+		log.Printf("telemetry: %s is reporting again", result.owner.Name)
+	}
 	for _, a := range result.alarms {
-		log.Printf("alarm: %s %sed %s", a.DeviceName, a.Kind, a.GeofenceName)
+		log.Printf("alarm: %s %s", a.DeviceName, a.Kind)
 		s.notifier.Send(userID, realtime.Event{Type: realtime.EventAlarm, Data: a})
 	}
 }

@@ -6,10 +6,13 @@
 //	  {"type":"auth","token":"<JWT>"}
 //	server -> browser:
 //	  {"type":"ready"}                                  authenticated, events follow
-//	  {"type":"position","data":{"device_id","lat","lon","timestamp"}}
-//	  {"type":"device_updated","data":<device>}          created, new route, start/pause/stop
+//	  {"type":"position","data":{"device_id","lat","lon","timestamp",
+//	                             "speed_kmh","heading_deg","status","route_progress"}}
+//	  {"type":"device_updated","data":<device>}          created, edited, new route,
+//	                                                     start/pause/stop, signal lost
 //	  {"type":"device_deleted","data":{"device_id"}}
-//	  {"type":"alarm","data":<alarm>}                    a device entered/left a geofence
+//	  {"type":"alarm","data":<alarm>}                    a new alert
+//	  {"type":"alarms_reviewed","data":{"ids","reviewed_at"}}
 //
 // A browser cannot set an Authorization header on a WebSocket, so the JWT
 // is sent as the first message instead. If it is missing or invalid, the
@@ -29,11 +32,12 @@ import (
 
 // Event types sent to the browser.
 const (
-	EventReady         = "ready"
-	EventPosition      = "position"
-	EventDeviceUpdated = "device_updated"
-	EventDeviceDeleted = "device_deleted"
-	EventAlarm         = "alarm"
+	EventReady          = "ready"
+	EventPosition       = "position"
+	EventDeviceUpdated  = "device_updated"
+	EventDeviceDeleted  = "device_deleted"
+	EventAlarm          = "alarm"
+	EventAlarmsReviewed = "alarms_reviewed"
 )
 
 // Event is one message sent to the browser.
@@ -44,10 +48,16 @@ type Event struct {
 
 // PositionData is the payload of a "position" event.
 type PositionData struct {
-	DeviceID  uuid.UUID `json:"device_id"`
-	Lat       float64   `json:"lat"`
-	Lon       float64   `json:"lon"`
-	Timestamp time.Time `json:"timestamp"`
+	DeviceID   uuid.UUID `json:"device_id"`
+	Lat        float64   `json:"lat"`
+	Lon        float64   `json:"lon"`
+	Timestamp  time.Time `json:"timestamp"`
+	SpeedKmh   *float64  `json:"speed_kmh"`
+	HeadingDeg *float64  `json:"heading_deg"`
+	// Status is the machine's status now that it has reported (see
+	// devices/db.StatusOf): a position always means it has a signal.
+	Status        string   `json:"status"`
+	RouteProgress *float64 `json:"route_progress"`
 }
 
 // DeviceDeletedData is the payload of a "device_deleted" event.
