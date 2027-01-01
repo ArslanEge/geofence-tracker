@@ -1,5 +1,5 @@
 import { API_BASE_URL } from './config';
-import type { Device } from './types';
+import type { Alarm, Device } from './types';
 
 // Messages the backend pushes over the WebSocket (see
 // backend/internal/realtime for the server side of this protocol).
@@ -14,7 +14,8 @@ export type ServerEvent =
   | { type: 'ready' }
   | { type: 'position'; data: PositionUpdate }
   | { type: 'device_updated'; data: Device }
-  | { type: 'device_deleted'; data: { device_id: string } };
+  | { type: 'device_deleted'; data: { device_id: string } }
+  | { type: 'alarm'; data: Alarm };
 
 export type ConnectionState = 'connecting' | 'live' | 'reconnecting';
 

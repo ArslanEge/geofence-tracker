@@ -1,0 +1,24 @@
+# Serves the built frontend and forwards the API to the backend, so the
+# browser talks to a single origin in production too (no CORS needed).
+{
+	# Plain HTTP on :80: the app is meant to run locally.
+	auto_https off
+}
+
+:80 {
+	encode gzip
+
+	# API and WebSocket: strip the /api prefix and forward to the backend.
+	# reverse_proxy passes WebSocket upgrades through automatically.
+	handle_path /api/* {
+		reverse_proxy {$BACKEND_ADDR:backend:8080}
+	}
+
+	# Everything else is the single-page app. Unknown paths fall back to
+	# index.html so the browser's router can handle them.
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

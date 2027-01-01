@@ -9,16 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type Queries struct {
-	pool *pgxpool.Pool
-}
-
-func New(pool *pgxpool.Pool) *Queries {
-	return &Queries{pool: pool}
-}
 
 const createGeofence = `
 INSERT INTO geofences (user_id, name, area)
@@ -29,7 +20,7 @@ RETURNING id, user_id, name, ST_AsGeoJSON(area) AS area, created_at
 // CreateGeofence takes the polygon as a GeoJSON string (what Terra Draw
 // produces on the frontend) and stores it as a PostGIS geometry.
 func (q *Queries) CreateGeofence(ctx context.Context, userID uuid.UUID, name, areaGeoJSON string) (Geofence, error) {
-	row := q.pool.QueryRow(ctx, createGeofence, userID, name, areaGeoJSON)
+	row := q.db.QueryRow(ctx, createGeofence, userID, name, areaGeoJSON)
 
 	var g Geofence
 	var areaText string
@@ -48,7 +39,7 @@ ORDER BY created_at DESC
 `
 
 func (q *Queries) ListGeofencesByUser(ctx context.Context, userID uuid.UUID) ([]Geofence, error) {
-	rows, err := q.pool.Query(ctx, listGeofencesByUser, userID)
+	rows, err := q.db.Query(ctx, listGeofencesByUser, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +65,7 @@ WHERE id = $1 AND user_id = $2
 `
 
 func (q *Queries) GetGeofence(ctx context.Context, id, userID uuid.UUID) (Geofence, error) {
-	row := q.pool.QueryRow(ctx, getGeofence, id, userID)
+	row := q.db.QueryRow(ctx, getGeofence, id, userID)
 
 	var g Geofence
 	var areaText string
@@ -91,7 +82,7 @@ WHERE id = $1 AND user_id = $2
 `
 
 func (q *Queries) DeleteGeofence(ctx context.Context, id, userID uuid.UUID) error {
-	tag, err := q.pool.Exec(ctx, deleteGeofence, id, userID)
+	tag, err := q.db.Exec(ctx, deleteGeofence, id, userID)
 	if err != nil {
 		return err
 	}

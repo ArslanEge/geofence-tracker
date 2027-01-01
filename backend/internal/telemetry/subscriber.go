@@ -1,7 +1,8 @@
 // Package telemetry receives devices' position updates over MQTT
-// (published by the simulator today, by real GPS hardware later), keeps
-// each device's latest known position up to date in Postgres, and pushes
-// every position to the owner's open browsers.
+// (published by the simulator today, by real GPS hardware later). For each
+// position it updates the device, records it in the history, checks the
+// geofences for alarms (see ingest.go), and pushes the position and any
+// alarms to the owner's open browsers.
 package telemetry
 
 import (
@@ -14,8 +15,8 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
-	devicesdb "geofence-tracker/backend/internal/devices/db"
 	"geofence-tracker/backend/internal/realtime"
 )
 
@@ -23,7 +24,10 @@ import (
 // single-level wildcard, so "devices/<any-one-segment>/telemetry" matches.
 const topicFilter = "devices/+/telemetry"
 
-const subscribeTimeout = 10 * time.Second
+const (
+	subscribeTimeout = 10 * time.Second
+	ingestTimeout    = 5 * time.Second
+)
 
 var errUnexpectedTopic = errors.New("topic does not look like devices/<id>/telemetry")
 
@@ -40,15 +44,14 @@ type Notifier interface {
 	Send(userID uuid.UUID, ev realtime.Event)
 }
 
-// Subscriber writes incoming telemetry to the devices table and forwards it
-// to the browser.
+// Subscriber processes incoming telemetry.
 type Subscriber struct {
-	devices  *devicesdb.Queries
+	pool     *pgxpool.Pool
 	notifier Notifier
 }
 
-func NewSubscriber(devices *devicesdb.Queries, notifier Notifier) *Subscriber {
-	return &Subscriber{devices: devices, notifier: notifier}
+func NewSubscriber(pool *pgxpool.Pool, notifier Notifier) *Subscriber {
+	return &Subscriber{pool: pool, notifier: notifier}
 }
 
 // Subscribe registers the telemetry subscription on client. It is meant to
@@ -56,7 +59,7 @@ func NewSubscriber(devices *devicesdb.Queries, notifier Notifier) *Subscriber {
 // the subscription is restored after every reconnect.
 func (s *Subscriber) Subscribe(client mqtt.Client) error {
 	token := client.Subscribe(topicFilter, 1, func(_ mqtt.Client, msg mqtt.Message) {
-		// Handle each message on its own goroutine so one slow DB write
+		// Handle each message on its own goroutine so slow database work
 		// can't hold up the MQTT client's receive loop.
 		go s.handleMessage(msg.Topic(), msg.Payload())
 	})
@@ -79,19 +82,26 @@ func (s *Subscriber) handleMessage(topic string, raw []byte) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), ingestTimeout)
 	defer cancel()
 
-	userID, err := s.devices.UpdateDevicePosition(ctx, deviceID, p.Lat, p.Lon, p.Timestamp)
+	result, err := ingest(ctx, s.pool, deviceID, p)
 	if err != nil {
-		log.Printf("telemetry: could not update device %s: %v", deviceID, err)
+		log.Printf("telemetry: could not process position of device %s: %v", deviceID, err)
 		return
 	}
 
+	// Only after the transaction committed: the browser never hears about
+	// a position or alarm that isn't in the database.
+	userID := result.owner.UserID
 	s.notifier.Send(userID, realtime.Event{
 		Type: realtime.EventPosition,
 		Data: realtime.PositionData{DeviceID: deviceID, Lat: p.Lat, Lon: p.Lon, Timestamp: p.Timestamp},
 	})
+	for _, a := range result.alarms {
+		log.Printf("alarm: %s %sed %s", a.DeviceName, a.Kind, a.GeofenceName)
+		s.notifier.Send(userID, realtime.Event{Type: realtime.EventAlarm, Data: a})
+	}
 }
 
 // deviceIDFromTopic pulls the UUID out of "devices/<uuid>/telemetry".

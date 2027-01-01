@@ -1,19 +1,20 @@
-version: "3.9"
-
+# Settings come from a .env file next to this one (see .env.example):
+#   cp .env.example .env
 services:
   postgres:
     image: postgis/postgis:16-3.4
     container_name: geofence-postgres
     environment:
-      POSTGRES_USER: geofence
-      POSTGRES_PASSWORD: geofence
-      POSTGRES_DB: geofence
+      POSTGRES_USER: ${POSTGRES_USER:-geofence}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-geofence}
+      POSTGRES_DB: ${POSTGRES_DB:-geofence}
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U geofence -d geofence"]
+      # $$ passes a literal $ to the container, which has these variables set.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -36,7 +37,7 @@ services:
       - ./migrations:/migrations
     environment:
       GOOSE_DRIVER: postgres
-      GOOSE_DBSTRING: postgres://geofence:geofence@postgres:5432/geofence?sslmode=disable
+      GOOSE_DBSTRING: postgres://${POSTGRES_USER:-geofence}:${POSTGRES_PASSWORD:-geofence}@postgres:5432/${POSTGRES_DB:-geofence}?sslmode=disable
     command: ["up"]
 
   backend:
@@ -48,10 +49,12 @@ services:
       mosquitto:
         condition: service_started
     environment:
-      DATABASE_URL: postgres://geofence:geofence@postgres:5432/geofence?sslmode=disable
+      DATABASE_URL: postgres://${POSTGRES_USER:-geofence}:${POSTGRES_PASSWORD:-geofence}@postgres:5432/${POSTGRES_DB:-geofence}?sslmode=disable
       MQTT_BROKER_URL: tcp://mosquitto:1883
-      JWT_SECRET: change-me-in-production
+      # No default on purpose: the stack refuses to start without a secret.
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy .env.example to .env and set it}
     ports:
+      # Published for the Vite dev server (npm run dev), which proxies /api here.
       - "8080:8080"
 
   simulator:
@@ -64,6 +67,16 @@ services:
       # its routes and start/pause/stop commands from the backend over the
       # broker, and never touches the database.
       MQTT_BROKER_URL: tcp://mosquitto:1883
+
+  web:
+    build: ./frontend
+    container_name: geofence-web
+    depends_on:
+      - backend
+    ports:
+      # The built frontend, served by Caddy, which also proxies /api to the
+      # backend: open http://localhost:3000
+      - "3000:80"
 
 volumes:
   pgdata:

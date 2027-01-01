@@ -13,7 +13,7 @@ type Config struct {
 	Addr          string
 }
 
-// Load reads and validates the required environment variables.
+// Load reads and validates the environment variables.
 func Load() (Config, error) {
 	cfg := Config{
 		DatabaseURL:   os.Getenv("DATABASE_URL"),

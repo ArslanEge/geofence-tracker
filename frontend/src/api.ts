@@ -1,5 +1,13 @@
 import { API_BASE_URL } from './config';
-import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon, SimAction } from './types';
+import type {
+  Alarm,
+  Device,
+  Geofence,
+  GeoJSONLineString,
+  GeoJSONPolygon,
+  SimAction,
+  Track,
+} from './types';
 
 function authHeaders(token: string): HeadersInit {
   return { Authorization: `Bearer ${token}` };
@@ -115,6 +123,21 @@ export async function createGeofence(
 export async function deleteGeofence(token: string, id: string): Promise<void> {
   const res = await fetch(`${API_BASE_URL}/geofences/${id}`, {
     method: 'DELETE',
+    headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+export async function listAlarms(token: string, limit = 50): Promise<Alarm[]> {
+  const res = await fetch(`${API_BASE_URL}/alarms?limit=${limit}`, { headers: authHeaders(token) });
+  return handle(res);
+}
+
+// Fetches a device's track between from and to (Date objects, sent as
+// RFC 3339 / ISO 8601 times).
+export async function getTrack(token: string, deviceId: string, from: Date, to: Date): Promise<Track> {
+  const params = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+  const res = await fetch(`${API_BASE_URL}/devices/${deviceId}/history?${params}`, {
     headers: authHeaders(token),
   });
   return handle(res);

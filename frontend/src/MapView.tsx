@@ -4,12 +4,14 @@ import type { Map as MapLibreMap, GeoJSONSource } from 'maplibre-gl';
 import { MaplibreTerradrawControl } from '@watergis/maplibre-gl-terradraw';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '@watergis/maplibre-gl-terradraw/dist/maplibre-gl-terradraw.css';
-import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon } from './types';
+import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon, TrackPoint } from './types';
 
 interface MapViewProps {
   geofences: Geofence[];
   devices: Device[];
   selectedDeviceId: string | null;
+  // A device's past positions to draw, or null for none.
+  track: TrackPoint[] | null;
   onPolygonDrawn: (area: GeoJSONPolygon) => void;
   onRouteDrawn: (route: GeoJSONLineString) => void;
 }
@@ -17,11 +19,13 @@ interface MapViewProps {
 const GEOFENCES_SOURCE_ID = 'geofences';
 const ROUTES_SOURCE_ID = 'routes';
 const POSITIONS_SOURCE_ID = 'positions';
+const TRACK_SOURCE_ID = 'track';
 
 export default function MapView({
   geofences,
   devices,
   selectedDeviceId,
+  track,
   onPolygonDrawn,
   onRouteDrawn,
 }: MapViewProps) {
@@ -31,10 +35,10 @@ export default function MapView({
 
   // Refs so the map's event handlers (set up once, below) always see the
   // latest props without needing to be re-created on every render.
-  const propsRef = useRef({ geofences, devices, selectedDeviceId, onPolygonDrawn, onRouteDrawn });
+  const propsRef = useRef({ geofences, devices, selectedDeviceId, track, onPolygonDrawn, onRouteDrawn });
   // Declared before the other effects, so it runs first after each render.
   useEffect(() => {
-    propsRef.current = { geofences, devices, selectedDeviceId, onPolygonDrawn, onRouteDrawn };
+    propsRef.current = { geofences, devices, selectedDeviceId, track, onPolygonDrawn, onRouteDrawn };
   });
 
   function setSourceData(id: string, features: GeoJSON.Feature[]) {
@@ -52,6 +56,32 @@ export default function MapView({
         geometry: g.area,
       })),
     );
+  }
+
+  // Draws the track and zooms the map to it.
+  function syncTrack() {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    const points = propsRef.current.track ?? [];
+
+    setSourceData(
+      TRACK_SOURCE_ID,
+      points.length < 2
+        ? []
+        : [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: { type: 'LineString', coordinates: points.map((p) => [p.lon, p.lat]) },
+            },
+          ],
+    );
+
+    if (points.length > 0) {
+      const bounds = new maplibregl.LngLatBounds();
+      points.forEach((p) => bounds.extend([p.lon, p.lat]));
+      map.fitBounds(bounds, { padding: 60, maxZoom: 17 });
+    }
   }
 
   // Runs on every live position update, so it only touches the two
@@ -126,6 +156,16 @@ export default function MapView({
         },
       });
 
+      // A device's past track (drawn below the live positions).
+      map.addSource(TRACK_SOURCE_ID, { type: 'geojson', data: empty });
+      map.addLayer({
+        id: 'track-line',
+        type: 'line',
+        source: TRACK_SOURCE_ID,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#7c3aed', 'line-width': 4, 'line-opacity': 0.8 },
+      });
+
       // Last known device positions.
       map.addSource(POSITIONS_SOURCE_ID, { type: 'geojson', data: empty });
       map.addLayer({
@@ -143,6 +183,7 @@ export default function MapView({
       loadedRef.current = true;
       syncGeofences();
       syncDevices();
+      syncTrack();
 
       const drawControl = new MaplibreTerradrawControl({
         modes: ['polygon', 'linestring', 'select', 'delete'],
@@ -186,6 +227,11 @@ export default function MapView({
     syncDevices();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [devices, selectedDeviceId]);
+
+  useEffect(() => {
+    syncTrack();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [track]);
 
   return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />;
 }

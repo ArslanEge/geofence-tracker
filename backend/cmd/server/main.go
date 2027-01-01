@@ -2,12 +2,18 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
+	"os/signal"
+	"syscall"
+	"time"
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"geofence-tracker/backend/internal/alarms"
+	alarmsdb "geofence-tracker/backend/internal/alarms/db"
 	"geofence-tracker/backend/internal/auth"
 	authdb "geofence-tracker/backend/internal/auth/db"
 	"geofence-tracker/backend/internal/broker"
@@ -16,11 +22,17 @@ import (
 	devicesdb "geofence-tracker/backend/internal/devices/db"
 	"geofence-tracker/backend/internal/geofence"
 	geofencedb "geofence-tracker/backend/internal/geofence/db"
+	"geofence-tracker/backend/internal/history"
+	historydb "geofence-tracker/backend/internal/history/db"
 	"geofence-tracker/backend/internal/realtime"
 	"geofence-tracker/backend/internal/server"
 	"geofence-tracker/backend/internal/simcontrol"
 	"geofence-tracker/backend/internal/telemetry"
 )
+
+// shutdownTimeout is how long in-flight HTTP requests get to finish when
+// the backend is asked to stop (e.g. by `docker compose down`).
+const shutdownTimeout = 10 * time.Second
 
 func main() {
 	cfg, err := config.Load()
@@ -28,7 +40,9 @@ func main() {
 		log.Fatal(err)
 	}
 
-	ctx := context.Background()
+	// Cancelled on Ctrl+C or SIGTERM; everything long-running stops with it.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -47,7 +61,7 @@ func main() {
 	//   - every device's simulation state is re-published from the database,
 	//     since Mosquitto keeps retained messages in memory and loses them
 	//     when it restarts
-	telemetrySubscriber := telemetry.NewSubscriber(devicesQueries, hub)
+	telemetrySubscriber := telemetry.NewSubscriber(pool, hub)
 	mqttClient, err := broker.Connect(cfg.MQTTBrokerURL, "geofence-tracker-backend", func(c mqtt.Client) {
 		if err := telemetrySubscriber.Subscribe(c); err != nil {
 			log.Printf("telemetry: subscribe failed: %v", err)
@@ -66,16 +80,40 @@ func main() {
 	}
 	defer mqttClient.Disconnect(250)
 
-	simPublisher := simcontrol.NewPublisher(mqttClient)
+	router := server.NewRouter(server.Handlers{
+		Auth:      auth.NewHandler(authdb.New(pool), cfg.JWTSecret),
+		Devices:   devices.NewHandler(devicesQueries, simcontrol.NewPublisher(mqttClient), hub),
+		Geofences: geofence.NewHandler(geofencedb.New(pool)),
+		Alarms:    alarms.NewHandler(alarmsdb.New(pool)),
+		History:   history.NewHandler(historydb.New(pool)),
+		WebSocket: realtime.Handler(hub, cfg.JWTSecret),
+	}, cfg.JWTSecret)
 
-	authHandler := auth.NewHandler(authdb.New(pool), cfg.JWTSecret)
-	devicesHandler := devices.NewHandler(devicesQueries, simPublisher, hub)
-	geofenceHandler := geofence.NewHandler(geofencedb.New(pool))
-
-	router := server.NewRouter(authHandler, devicesHandler, geofenceHandler, realtime.Handler(hub, cfg.JWTSecret), cfg.JWTSecret)
-
-	log.Printf("geofence-tracker backend listening on %s", cfg.Addr)
-	if err := http.ListenAndServe(cfg.Addr, router); err != nil {
-		log.Fatal(err)
+	srv := &http.Server{
+		Addr:    cfg.Addr,
+		Handler: router,
+		// Drops clients that open a connection but never finish sending the
+		// request headers, so they can't tie up the server.
+		ReadHeaderTimeout: 10 * time.Second,
 	}
+
+	go func() {
+		log.Printf("geofence-tracker backend listening on %s", cfg.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("http server: %v", err)
+		}
+	}()
+
+	<-ctx.Done()
+	log.Println("shutting down: waiting for in-flight requests")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	// Stops accepting new requests and waits for running ones. Open
+	// WebSockets are not waited for; they close when the process exits and
+	// the browsers reconnect to the next backend.
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown: %v", err)
+	}
+	log.Println("stopped")
 }

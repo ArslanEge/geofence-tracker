@@ -34,3 +34,33 @@ export interface Geofence {
   area: GeoJSONPolygon;
   created_at: string;
 }
+
+export type AlarmKind = 'enter' | 'exit';
+
+// A device crossing one of the user's geofences.
+export interface Alarm {
+  id: string;
+  user_id: string;
+  device_id: string;
+  device_name: string;
+  geofence_id: string;
+  geofence_name: string;
+  kind: AlarmKind;
+  lat: number;
+  lon: number;
+  occurred_at: string;
+}
+
+export interface TrackPoint {
+  lat: number;
+  lon: number;
+  timestamp: string;
+}
+
+// A device's past positions between two times.
+export interface Track {
+  device_id: string;
+  from: string;
+  to: string;
+  points: TrackPoint[];
+}

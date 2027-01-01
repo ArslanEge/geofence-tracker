@@ -6,15 +6,27 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"geofence-tracker/backend/internal/alarms"
 	"geofence-tracker/backend/internal/auth"
 	"geofence-tracker/backend/internal/devices"
 	"geofence-tracker/backend/internal/geofence"
+	"geofence-tracker/backend/internal/history"
 )
 
+// Handlers groups every HTTP handler the router mounts.
+type Handlers struct {
+	Auth      *auth.Handler
+	Devices   *devices.Handler
+	Geofences *geofence.Handler
+	Alarms    *alarms.Handler
+	History   *history.Handler
+	WebSocket http.Handler
+}
+
 // NewRouter builds the backend's HTTP router with every route mounted.
-// jwtSecret is needed here (not just inside authHandler) because it also
-// configures auth.Middleware, which protects the devices/geofences routes.
-func NewRouter(authHandler *auth.Handler, devicesHandler *devices.Handler, geofenceHandler *geofence.Handler, wsHandler http.Handler, jwtSecret string) http.Handler {
+// jwtSecret is needed here (not just inside the auth handler) because it
+// also configures auth.Middleware, which protects most routes.
+func NewRouter(h Handlers, jwtSecret string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
@@ -23,11 +35,11 @@ func NewRouter(authHandler *auth.Handler, devicesHandler *devices.Handler, geofe
 
 	// The WebSocket authenticates with its first message (see
 	// internal/realtime), so it sits outside the Bearer-token group below.
-	r.Method(http.MethodGet, "/ws", wsHandler)
+	r.Method(http.MethodGet, "/ws", h.WebSocket)
 
 	r.Route("/auth", func(r chi.Router) {
-		r.Post("/register", authHandler.Register)
-		r.Post("/login", authHandler.Login)
+		r.Post("/register", h.Auth.Register)
+		r.Post("/login", h.Auth.Login)
 	})
 
 	// Everything below requires a valid "Authorization: Bearer <token>" header.
@@ -35,20 +47,23 @@ func NewRouter(authHandler *auth.Handler, devicesHandler *devices.Handler, geofe
 		r.Use(auth.Middleware(jwtSecret))
 
 		r.Route("/devices", func(r chi.Router) {
-			r.Post("/", devicesHandler.Create)
-			r.Get("/", devicesHandler.List)
-			r.Get("/{id}", devicesHandler.Get)
-			r.Delete("/{id}", devicesHandler.Delete)
-			r.Put("/{id}/route", devicesHandler.SetRoute)
-			r.Post("/{id}/simulation", devicesHandler.Simulation)
+			r.Post("/", h.Devices.Create)
+			r.Get("/", h.Devices.List)
+			r.Get("/{id}", h.Devices.Get)
+			r.Delete("/{id}", h.Devices.Delete)
+			r.Put("/{id}/route", h.Devices.SetRoute)
+			r.Post("/{id}/simulation", h.Devices.Simulation)
+			r.Get("/{id}/history", h.History.Get)
 		})
 
 		r.Route("/geofences", func(r chi.Router) {
-			r.Post("/", geofenceHandler.Create)
-			r.Get("/", geofenceHandler.List)
-			r.Get("/{id}", geofenceHandler.Get)
-			r.Delete("/{id}", geofenceHandler.Delete)
+			r.Post("/", h.Geofences.Create)
+			r.Get("/", h.Geofences.List)
+			r.Get("/{id}", h.Geofences.Get)
+			r.Delete("/{id}", h.Geofences.Delete)
 		})
+
+		r.Get("/alarms", h.Alarms.List)
 	})
 
 	return r

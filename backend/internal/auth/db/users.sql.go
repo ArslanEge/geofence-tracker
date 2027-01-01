@@ -5,17 +5,7 @@ package db
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type Queries struct {
-	pool *pgxpool.Pool
-}
-
-func New(pool *pgxpool.Pool) *Queries {
-	return &Queries{pool: pool}
-}
 
 const createUser = `
 INSERT INTO users (email, password_hash)
@@ -24,7 +14,7 @@ RETURNING id, email, password_hash, created_at
 `
 
 func (q *Queries) CreateUser(ctx context.Context, email, passwordHash string) (User, error) {
-	row := q.pool.QueryRow(ctx, createUser, email, passwordHash)
+	row := q.db.QueryRow(ctx, createUser, email, passwordHash)
 
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt)
@@ -38,7 +28,7 @@ WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
-	row := q.pool.QueryRow(ctx, getUserByEmail, email)
+	row := q.db.QueryRow(ctx, getUserByEmail, email)
 
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt)

@@ -3,12 +3,26 @@ import AuthForm from './AuthForm';
 import MapView from './MapView';
 import DevicesPanel from './DevicesPanel';
 import GeofencesPanel from './GeofencesPanel';
+import AlarmsPanel from './AlarmsPanel';
+import { ALARM_COLORS, describeAlarm } from './alarmText';
+import TrackPanel from './TrackPanel';
 import * as api from './api';
 import { connectRealtime } from './realtime';
 import type { ConnectionState, ServerEvent } from './realtime';
-import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon, SimAction } from './types';
+import type {
+  Alarm,
+  Device,
+  Geofence,
+  GeoJSONLineString,
+  GeoJSONPolygon,
+  SimAction,
+  Track,
+} from './types';
 
 const TOKEN_STORAGE_KEY = 'geofence_tracker_token';
+// How many alarms the sidebar keeps, and how long a new one is shown on the map.
+const MAX_ALARMS = 50;
+const ALARM_TOAST_MS = 6000;
 
 const CONNECTION_LABELS: Record<ConnectionState, { text: string; color: string }> = {
   connecting: { text: 'Connecting...', color: '#d97706' },
@@ -31,6 +45,10 @@ function App() {
   const [geofences, setGeofences] = useState<Geofence[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>('connecting');
+  const [alarms, setAlarms] = useState<Alarm[]>([]);
+  const [latestAlarm, setLatestAlarm] = useState<Alarm | null>(null);
+  const [track, setTrack] = useState<Track | null>(null);
+  const [trackLoading, setTrackLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleLogout = useCallback(() => {
@@ -38,6 +56,8 @@ function App() {
     setToken(null);
     setDevices([]);
     setGeofences([]);
+    setAlarms([]);
+    setTrack(null);
     setSelectedDeviceId(null);
   }, []);
 
@@ -62,15 +82,31 @@ function App() {
       .catch((err) => handleError(err, 'Could not load devices'));
   }, [token, handleError]);
 
-  // Load the user's devices and geofences once we have a token.
+  const loadAlarms = useCallback(() => {
+    if (!token) return;
+    api
+      .listAlarms(token, MAX_ALARMS)
+      .then(setAlarms)
+      .catch((err) => handleError(err, 'Could not load alarms'));
+  }, [token, handleError]);
+
+  // Load the user's devices, geofences and alarms once we have a token.
   useEffect(() => {
     if (!token) return;
     loadDevices();
+    loadAlarms();
     api
       .listGeofences(token)
       .then(setGeofences)
       .catch((err) => handleError(err, 'Could not load geofences'));
-  }, [token, loadDevices, handleError]);
+  }, [token, loadDevices, loadAlarms, handleError]);
+
+  // Hide the on-map alarm notice a few seconds after it appears.
+  useEffect(() => {
+    if (!latestAlarm) return;
+    const timer = window.setTimeout(() => setLatestAlarm(null), ALARM_TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [latestAlarm]);
 
   // Live updates over WebSocket while signed in.
   useEffect(() => {
@@ -81,6 +117,7 @@ function App() {
         case 'ready':
           // (Re)connected: reload once to catch anything missed while offline.
           loadDevices();
+          loadAlarms();
           break;
         case 'position': {
           const { device_id, lat, lon, timestamp } = event.data;
@@ -94,9 +131,22 @@ function App() {
         case 'device_updated':
           setDevices((prev) => upsert(prev, event.data));
           break;
-        case 'device_deleted':
-          setDevices((prev) => prev.filter((d) => d.id !== event.data.device_id));
+        case 'device_deleted': {
+          const { device_id } = event.data;
+          setDevices((prev) => prev.filter((d) => d.id !== device_id));
+          // The database deletes the device's alarms and history with it.
+          setAlarms((prev) => prev.filter((a) => a.device_id !== device_id));
+          setTrack((prev) => (prev?.device_id === device_id ? null : prev));
           break;
+        }
+        case 'alarm': {
+          const alarm = event.data;
+          setAlarms((prev) =>
+            [alarm, ...prev.filter((a) => a.id !== alarm.id)].slice(0, MAX_ALARMS),
+          );
+          setLatestAlarm(alarm);
+          break;
+        }
       }
     }
 
@@ -106,7 +156,7 @@ function App() {
       onStateChange: setConnection,
       onAuthFailed: handleLogout,
     });
-  }, [token, loadDevices, handleLogout]);
+  }, [token, loadDevices, loadAlarms, handleLogout]);
 
   function handleAuthenticated(newToken: string) {
     localStorage.setItem(TOKEN_STORAGE_KEY, newToken);
@@ -161,9 +211,30 @@ function App() {
     }
   }
 
+  async function handleShowTrack(deviceId: string, from: Date, to: Date) {
+    if (!token) return;
+    setTrackLoading(true);
+    try {
+      setTrack(await api.getTrack(token, deviceId, from, to));
+      setError(null);
+    } catch (err) {
+      handleError(err, 'Could not load history');
+    } finally {
+      setTrackLoading(false);
+    }
+  }
+
+  // Deleting a geofence also deletes its alarms in the database.
+  function handleGeofencesChange(next: Geofence[]) {
+    setGeofences(next);
+    setAlarms((prev) => prev.filter((a) => next.some((g) => g.id === a.geofence_id)));
+  }
+
   if (!token) {
     return <AuthForm onAuthenticated={handleAuthenticated} />;
   }
+
+  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) ?? null;
 
   return (
     <div style={{ display: 'flex', height: '100vh', fontFamily: 'sans-serif' }}>
@@ -194,16 +265,46 @@ function App() {
           onSimulation={handleSimulation}
         />
         <hr style={{ margin: '16px 0' }} />
-        <GeofencesPanel token={token} geofences={geofences} onGeofencesChange={setGeofences} />
+        <TrackPanel
+          device={selectedDevice}
+          track={track}
+          loading={trackLoading}
+          onShow={handleShowTrack}
+          onClear={() => setTrack(null)}
+        />
+        <hr style={{ margin: '16px 0' }} />
+        <AlarmsPanel alarms={alarms} onSelectDevice={setSelectedDeviceId} />
+        <hr style={{ margin: '16px 0' }} />
+        <GeofencesPanel token={token} geofences={geofences} onGeofencesChange={handleGeofencesChange} />
       </div>
-      <div style={{ flex: 1 }}>
+      <div style={{ flex: 1, position: 'relative' }}>
         <MapView
           geofences={geofences}
           devices={devices}
           selectedDeviceId={selectedDeviceId}
+          track={track?.points ?? null}
           onPolygonDrawn={handlePolygonDrawn}
           onRouteDrawn={handleRouteDrawn}
         />
+        {latestAlarm && (
+          <div
+            role="alert"
+            style={{
+              position: 'absolute',
+              top: 12,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              padding: '10px 16px',
+              borderRadius: 8,
+              background: '#ffffff',
+              borderLeft: `6px solid ${ALARM_COLORS[latestAlarm.kind]}`,
+              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+              fontSize: 14,
+            }}
+          >
+            {describeAlarm(latestAlarm)}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,31 +1,49 @@
 # GeoFence Tracker
 
-Real-time vehicle/device tracking and geofencing platform. Built to learn Go
-and showcase as a portfolio project.
+Real-time vehicle tracking and geofencing platform. Draw fields on a map,
+send (simulated) tractors along routes, and get an alarm the moment one
+enters or leaves a field. Built to learn Go and to showcase as a portfolio
+project.
 
-## Status: Phase 5 complete - live tracking over WebSocket
+## Features
 
-- backend/    -> Go (chi + pgx + sqlc), modular monolith
-- simulator/  -> Go, stands in for real GPS hardware: drives devices along
-  user-drawn routes and publishes their positions over MQTT
-- frontend/   -> React + TypeScript - MapLibre GL JS map with Terra Draw
-  (geofence polygons, device routes), auth, device and simulation controls,
-  live device positions
-- migrations/ -> goose migration files, applied automatically by the `migrate` service
-- docker-compose.yml -> PostgreSQL+PostGIS, Mosquitto (MQTT broker), goose migrations, backend, simulator
+- **Map editing**: draw geofences (polygons) and device routes (lines) on a
+  MapLibre GL JS map with Terra Draw
+- **Simulation**: start, pause and stop simulated GPS devices that drive
+  their route back and forth at 30 km/h
+- **Live tracking**: device positions move on the map in real time over
+  WebSocket, and every open tab stays in sync
+- **Geofence alarms**: an alarm is raised when a device enters or leaves one
+  of your geofences, shown instantly on the map and kept in an alarm list
+- **Location history**: every position is stored; show any device's track
+  for the last 15 minutes up to 24 hours (API: up to 7 days)
+- **Accounts**: sign-up and sign-in with JWT; every user only sees their own
+  devices, geofences, alarms and history
 
-## How the pieces talk to each other
+## Tech stack
+
+| Part | Technology |
+|---|---|
+| Backend | Go, chi (HTTP router), pgx (PostgreSQL driver), sqlc-style queries, gorilla/websocket, paho MQTT client |
+| Database | PostgreSQL + PostGIS (geometry types, `ST_Contains`), goose migrations |
+| Messaging | MQTT (Eclipse Mosquitto) between the backend and the devices |
+| Simulator | Go, a standalone program that behaves like real GPS hardware |
+| Frontend | React + TypeScript (Vite), MapLibre GL JS, Terra Draw |
+| Serving | Caddy (static frontend + reverse proxy for the API and WebSocket) |
+| Tooling | Docker Compose, GitHub Actions CI |
+
+## Architecture
 
 ```
-Frontend --HTTP-----> Backend --SQL--> PostgreSQL + PostGIS
-         <-WebSocket-   |  ^
-                        |  |
-        retained command|  |telemetry
-                        v  |
-                     Mosquitto (MQTT)
-                        |  ^
-                        v  |
-                     Simulator (or, later, real GPS hardware)
+Browser --HTTP /api----> Caddy --> Backend --SQL--> PostgreSQL + PostGIS
+        <-WebSocket /api/ws--         |  ^
+                                      |  |
+                      retained command|  |telemetry
+                                      v  |
+                                   Mosquitto (MQTT)
+                                      |  ^
+                                      v  |
+                                   Simulator (or real GPS hardware)
 ```
 
 1. In the frontend the user selects a device, draws its route with the line
@@ -33,12 +51,120 @@ Frontend --HTTP-----> Backend --SQL--> PostgreSQL + PostGIS
 2. The backend stores the route and the desired simulation state in Postgres
    (the source of truth) and mirrors it to MQTT as a **retained** command.
 3. The simulator follows the commands and publishes each device's position.
-4. The backend stores every device's latest position and pushes it over
-   WebSocket to the owner's open browser tabs, so markers move live.
+4. For every position the backend, in one database transaction, updates the
+   device's latest position, appends it to the history and checks the
+   geofences for alarms. It then pushes the position and any alarms over
+   WebSocket to the owner's open browser tabs.
 
 The simulator never touches the database - it only speaks MQTT, exactly like
-a real tracker would, so it can later be swapped for real hardware without
-changing the backend.
+a real tracker would, so it can be swapped for real hardware without changing
+the backend.
+
+The backend is a modular monolith; each package under `backend/internal/`
+owns one area:
+
+| Package | Responsibility |
+|---|---|
+| `auth` | sign-up, sign-in, JWT, auth middleware |
+| `devices` | device CRUD, routes, start/pause/stop |
+| `geofence` | geofence CRUD (PostGIS polygons) |
+| `telemetry` | MQTT subscriber; processes each position in one transaction |
+| `alarms` | enter/exit detection and the alarm list |
+| `history` | stored positions, track API |
+| `realtime` | WebSocket hub that pushes events to the browser |
+| `simcontrol` | retained MQTT commands for the simulator |
+| `broker` | the shared MQTT connection |
+| `server`, `config` | HTTP routing and environment configuration |
+
+## Running it
+
+You need Docker Desktop. Node.js is only needed for the frontend dev server.
+
+```bash
+cp .env.example .env      # then set JWT_SECRET (e.g. openssl rand -hex 32)
+docker compose up --build
+```
+
+Open **http://localhost:3000**. Register, add a device, keep it selected,
+draw its route with the line tool, draw a geofence the route passes through
+with the polygon tool, and press Start. The tractor moves along its route and
+an alarm pops up when it enters and leaves the geofence.
+
+### Frontend development
+
+For hot reload while working on the frontend, keep the stack running and
+start the Vite dev server:
+
+```bash
+cd frontend && npm install && npm run dev
+```
+
+Open http://localhost:5173. Vite forwards `/api/*` (including the
+WebSocket) to the backend on `localhost:8080`, so no CORS setup is needed.
+Set `VITE_API_URL` to point the frontend at a different backend.
+
+### Configuration (`.env`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `JWT_SECRET` | none, required | Signs login tokens; the stack refuses to start without it |
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | `geofence` | Database credentials |
+
+## Tests
+
+```bash
+cd backend && go test ./...
+cd simulator && go test ./...
+```
+
+Unit tests cover the alarm enter/exit logic, route validation, the simulator
+commands, the WebSocket hub and handler (auth, per-user delivery, dropping
+slow clients) and the simulator's geometry (distances, positions along a
+route).
+
+## API
+
+All routes except `/auth/*`, `/health` and `/ws` require
+`Authorization: Bearer <token>`. Through Caddy or Vite they are under `/api`.
+
+| Method and path | Body / query | Returns |
+|---|---|---|
+| `POST /auth/register` | `{ email, password }` | `{ token }` |
+| `POST /auth/login` | `{ email, password }` | `{ token }` |
+| `POST /devices` | `{ name }` | device |
+| `GET /devices` | | the user's devices, with route, simulation status and last position |
+| `GET /devices/{id}` | | device |
+| `DELETE /devices/{id}` | | 204; also stops its simulation |
+| `PUT /devices/{id}/route` | `{ route: GeoJSON LineString }` | device |
+| `POST /devices/{id}/simulation` | `{ action: "start" \| "pause" \| "stop" }` | device |
+| `GET /devices/{id}/history` | `?from=&to=` (RFC 3339; default: last hour; max 7 days) | `{ device_id, from, to, points: [{ lat, lon, timestamp }] }`, thinned to about 2000 points |
+| `POST /geofences` | `{ name, area: GeoJSON Polygon }` | geofence |
+| `GET /geofences` | | the user's geofences |
+| `GET /geofences/{id}` | | geofence |
+| `DELETE /geofences/{id}` | | 204; also deletes its alarms |
+| `GET /alarms` | `?limit=` (default 50, max 200) | newest alarms first |
+| `GET /ws` | | WebSocket for live updates (see below) |
+
+### Live updates (WebSocket)
+
+Browsers can't set an `Authorization` header on a WebSocket, so the JWT is
+sent as the first message instead:
+
+| Direction | Message |
+|---|---|
+| browser -> server | `{"type":"auth","token":"<JWT>"}` (first message, within 10 s) |
+| server -> browser | `{"type":"ready"}` - authenticated; the browser reloads its data |
+| server -> browser | `{"type":"position","data":{"device_id","lat","lon","timestamp"}}` |
+| server -> browser | `{"type":"device_updated","data":<device>}` - created, new route, start/pause/stop |
+| server -> browser | `{"type":"device_deleted","data":{"device_id"}}` |
+| server -> browser | `{"type":"alarm","data":<alarm>}` - a device entered or left a geofence |
+
+A missing or invalid token closes the connection with code 1008, and the
+frontend signs the user out. Each user only receives events about their own
+devices; every open tab of that user gets them. When the connection drops,
+the frontend reconnects after 1 s, 2 s, 4 s ... (max 10 s). The server pings
+every 50 s and drops connections that stop answering, or that fall too far
+behind on messages.
 
 ### MQTT topics
 
@@ -53,77 +179,21 @@ every device's current state immediately, with no polling. The backend
 re-publishes all commands from the database whenever it (re)connects to the
 broker, so the commands survive a Mosquitto restart too.
 
-### Live updates (WebSocket)
+## How alarms work
 
-The browser connects to `GET /ws` (through the Vite proxy: `/api/ws`).
-Browsers can't set an `Authorization` header on a WebSocket, so the JWT is
-sent as the first message instead:
+Every geofence of a user applies to all of that user's devices. The table
+`device_geofence_state` remembers which geofences each device is inside.
+For every new position the backend asks PostGIS which geofences contain the
+point (`ST_Contains`, using a GIST index) and compares the answer with that
+table: a geofence that is new in the answer is an **enter**, one that
+disappeared is an **exit**. So a device that stays inside a field raises
+one alarm, not one per position.
 
-| Direction | Message |
-|---|---|
-| browser -> server | `{"type":"auth","token":"<JWT>"}` (first message, within 10 s) |
-| server -> browser | `{"type":"ready"}` - authenticated; the browser reloads its data |
-| server -> browser | `{"type":"position","data":{"device_id","lat","lon","timestamp"}}` |
-| server -> browser | `{"type":"device_updated","data":<device>}` - created, new route, start/pause/stop |
-| server -> browser | `{"type":"device_deleted","data":{"device_id"}}` |
-
-A missing or invalid token closes the connection with code 1008, and the
-frontend signs the user out. Each user only receives events about their own
-devices; every open tab of that user gets them, so tabs stay in sync. When
-the connection drops, the frontend reconnects after 1 s, 2 s, 4 s ... (max
-10 s). The server pings every 50 s and drops connections that stop
-answering, or that fall too far behind on messages.
-
-### Simulation details
-
-The simulator drives a route to its end and back again (like a tractor
-working a field) at 30 km/h, reporting its position every 2 seconds. A paused
-device keeps reporting its (unchanged) position.
-
-## Tools required to run the project
-
-- Docker Desktop  -> https://www.docker.com/products/docker-desktop/
-- Node.js (for the frontend dev server)
-- Go 1.25+ (only to build/test outside Docker) -> https://go.dev/dl/
-
-## Running it
-
-```bash
-docker compose up --build        # Postgres, Mosquitto, migrations, backend, simulator
-cd frontend && npm install && npm run dev
-```
-
-Open the URL Vite prints (http://localhost:5173). The dev server forwards
-`/api/*` to the backend on `localhost:8080`, so no CORS setup is needed. Set
-`VITE_API_URL` to point the frontend at a different backend.
-
-Then: register, add a device, keep it selected, draw its route with the line
-tool on the map, and press Start.
-
-## Tests
-
-```bash
-cd backend && go test ./...
-cd simulator && go test ./...
-```
-
-## API so far
-
-All `/devices` and `/geofences` routes require `Authorization: Bearer <token>`.
-
-- `POST /auth/register` - { email, password } -> { token }
-- `POST /auth/login` - { email, password } -> { token }
-- `POST /devices` - { name } -> device
-- `GET /devices` - list the authenticated user's devices (with route, simulation status and last known position)
-- `GET /devices/{id}` - get one device
-- `DELETE /devices/{id}` - delete a device (also stops its simulation)
-- `PUT /devices/{id}/route` - { route: GeoJSON LineString } -> device
-- `POST /devices/{id}/simulation` - { action: "start" | "pause" | "stop" } -> device
-- `GET /ws` - WebSocket for live updates (see above; authenticates with its first message)
-- `POST /geofences` - { name, area: GeoJSON polygon } -> geofence
-- `GET /geofences` - list the authenticated user's geofences
-- `GET /geofences/{id}` - get one geofence
-- `DELETE /geofences/{id}` - delete a geofence
+Positions are processed concurrently, one goroutine per MQTT message. The
+transaction that handles a position starts by updating the device's row,
+which locks that row until the transaction commits. Two positions of the same
+device are therefore always evaluated one after the other, so the same
+crossing can't raise two alarms.
 
 ## Phases
 
@@ -132,9 +202,9 @@ All `/devices` and `/geofences` routes require `Authorization: Bearer <token>`.
 | 0 | Technology decisions |
 | 1 | Project skeleton |
 | 2 | Auth (sign-up/sign-in, JWT) |
-| 3 | Device + Geofence CRUD, map + polygon/route drawing - done |
-| 4 | Simulator + MQTT telemetry - done |
-| 5 | Live tracking (WebSocket) - done |
-| 6 | Geofence violation/alarm engine |
+| 3 | Device + geofence CRUD, map + polygon/route drawing |
+| 4 | Simulator + MQTT telemetry |
+| 5 | Live tracking (WebSocket) |
+| 6 | Geofence enter/exit alarm engine |
 | 7 | Location history |
-| 8 | Polish + Hetzner deploy |
+| 8 | Production build (Caddy), configuration via `.env`, graceful shutdown |

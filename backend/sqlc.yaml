@@ -27,3 +27,21 @@ sql:
         out: "internal/geofence/db"
         sql_package: "pgx/v5"
         emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/alarms/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/alarms/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+  - engine: "postgresql"
+    queries: "internal/history/queries"
+    schema: "../migrations"
+    gen:
+      go:
+        package: "db"
+        out: "internal/history/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true

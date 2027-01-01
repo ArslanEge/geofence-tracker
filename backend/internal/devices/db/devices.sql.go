@@ -10,16 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-type Queries struct {
-	pool *pgxpool.Pool
-}
-
-func New(pool *pgxpool.Pool) *Queries {
-	return &Queries{pool: pool}
-}
 
 // deviceColumns is the column list every query below returns, in the order
 // scanDevice expects. The route comes back as GeoJSON text (or NULL).
@@ -52,7 +43,7 @@ VALUES ($1, $2)
 RETURNING ` + deviceColumns
 
 func (q *Queries) CreateDevice(ctx context.Context, userID uuid.UUID, name string) (Device, error) {
-	return scanDevice(q.pool.QueryRow(ctx, createDevice, userID, name))
+	return scanDevice(q.db.QueryRow(ctx, createDevice, userID, name))
 }
 
 const listDevicesByUser = `
@@ -78,7 +69,7 @@ func (q *Queries) ListAllDevices(ctx context.Context) ([]Device, error) {
 }
 
 func (q *Queries) queryDevices(ctx context.Context, query string, args ...any) ([]Device, error) {
-	rows, err := q.pool.Query(ctx, query, args...)
+	rows, err := q.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +93,7 @@ WHERE id = $1 AND user_id = $2
 `
 
 func (q *Queries) GetDevice(ctx context.Context, id, userID uuid.UUID) (Device, error) {
-	return scanDevice(q.pool.QueryRow(ctx, getDevice, id, userID))
+	return scanDevice(q.db.QueryRow(ctx, getDevice, id, userID))
 }
 
 const deleteDevice = `
@@ -111,7 +102,7 @@ WHERE id = $1 AND user_id = $2
 `
 
 func (q *Queries) DeleteDevice(ctx context.Context, id, userID uuid.UUID) error {
-	tag, err := q.pool.Exec(ctx, deleteDevice, id, userID)
+	tag, err := q.db.Exec(ctx, deleteDevice, id, userID)
 	if err != nil {
 		return err
 	}
@@ -131,7 +122,7 @@ RETURNING ` + deviceColumns
 // column is GEOMETRY(LINESTRING), so Postgres itself rejects any other
 // geometry type.
 func (q *Queries) SetDeviceRoute(ctx context.Context, id, userID uuid.UUID, routeGeoJSON string) (Device, error) {
-	return scanDevice(q.pool.QueryRow(ctx, setDeviceRoute, id, userID, routeGeoJSON))
+	return scanDevice(q.db.QueryRow(ctx, setDeviceRoute, id, userID, routeGeoJSON))
 }
 
 const setDeviceSimStatus = `
@@ -141,24 +132,34 @@ WHERE id = $1 AND user_id = $2
 RETURNING ` + deviceColumns
 
 func (q *Queries) SetDeviceSimStatus(ctx context.Context, id, userID uuid.UUID, status string) (Device, error) {
-	return scanDevice(q.pool.QueryRow(ctx, setDeviceSimStatus, id, userID, status))
+	return scanDevice(q.db.QueryRow(ctx, setDeviceSimStatus, id, userID, status))
 }
 
 const updateDevicePosition = `
 UPDATE devices
 SET last_lat = $2, last_lon = $3, last_seen_at = $4
 WHERE id = $1
-RETURNING user_id
+RETURNING user_id, name
 `
 
+// DeviceOwner is what UpdateDevicePosition returns about the device.
+type DeviceOwner struct {
+	UserID uuid.UUID
+	Name   string
+}
+
 // UpdateDevicePosition records a device's latest known position and returns
-// the device's owner, so the caller can push the update to that user's
-// browsers. It is called by internal/telemetry whenever an MQTT telemetry
-// message arrives, not by any HTTP handler - there is no "owning user"
-// check here because a device's telemetry stream doesn't go through a
-// user's auth token. Returns pgx.ErrNoRows if the device doesn't exist.
-func (q *Queries) UpdateDevicePosition(ctx context.Context, id uuid.UUID, lat, lon float64, seenAt time.Time) (uuid.UUID, error) {
-	var userID uuid.UUID
-	err := q.pool.QueryRow(ctx, updateDevicePosition, id, lat, lon, seenAt).Scan(&userID)
-	return userID, err
+// its owner and name, so the caller can push the update (and any alarms) to
+// that user's browsers. It is called by internal/telemetry for every MQTT
+// telemetry message, not by an HTTP handler - there is no "owning user"
+// check because a device's telemetry doesn't come with a user's token.
+// Returns pgx.ErrNoRows if the device doesn't exist.
+//
+// Inside a transaction, the UPDATE also locks the device's row until the
+// transaction ends, so two positions of the same device are processed one
+// after the other.
+func (q *Queries) UpdateDevicePosition(ctx context.Context, id uuid.UUID, lat, lon float64, seenAt time.Time) (DeviceOwner, error) {
+	var o DeviceOwner
+	err := q.db.QueryRow(ctx, updateDevicePosition, id, lat, lon, seenAt).Scan(&o.UserID, &o.Name)
+	return o, err
 }
