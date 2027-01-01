@@ -4,7 +4,14 @@ import type { Map as MapLibreMap, GeoJSONSource } from 'maplibre-gl';
 import { MaplibreTerradrawControl } from '@watergis/maplibre-gl-terradraw';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '@watergis/maplibre-gl-terradraw/dist/maplibre-gl-terradraw.css';
+// MapLibre loads its worker from a file next to its own script. Vite can't
+// see that file when bundling, so it would be missing from the build. The
+// ?url import makes Vite copy it into the build and gives us its address.
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+
 import type { Device, Geofence, GeoJSONLineString, GeoJSONPolygon, TrackPoint } from './types';
+
+maplibregl.setWorkerUrl(workerUrl);
 
 interface MapViewProps {
   geofences: Geofence[];

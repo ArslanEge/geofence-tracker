@@ -45,7 +45,9 @@ func (q *Queries) ListGeofencesByUser(ctx context.Context, userID uuid.UUID) ([]
 	}
 	defer rows.Close()
 
-	var geofences []Geofence
+	// Start from an empty slice, not nil, so an empty list is sent as []
+	// in JSON instead of null.
+	geofences := []Geofence{}
 	for rows.Next() {
 		var g Geofence
 		var areaText string
