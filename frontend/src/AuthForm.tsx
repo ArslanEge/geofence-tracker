@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import * as api from './api';
+import * as api from './lib/api';
 
 interface AuthFormProps {
-  onAuthenticated: (token: string) => void;
+  // The email is passed on so the app can show who is signed in.
+  onAuthenticated: (token: string, email: string) => void;
 }
 
 export default function AuthForm({ onAuthenticated }: AuthFormProps) {
@@ -20,7 +21,7 @@ export default function AuthForm({ onAuthenticated }: AuthFormProps) {
     try {
       const { token } =
         mode === 'login' ? await api.login(email, password) : await api.register(email, password);
-      onAuthenticated(token);
+      onAuthenticated(token, email);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
