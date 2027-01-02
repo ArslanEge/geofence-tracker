@@ -1,17 +1,21 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import type { FormEvent } from 'react';
 import Button from '../components/Button';
-import ConfirmButton from '../components/ConfirmButton';
-import { PolygonIcon } from '../components/icons';
+import { ChevronRightIcon, PolygonIcon } from '../components/icons';
 import { useAppData } from '../data/context';
+import { useFetch } from '../data/useFetch';
+import { useToasts } from '../feedback/toasts';
 import PageHeader from '../layout/PageHeader';
-import { countWord, plural } from '../lib/format';
+import * as api from '../lib/api';
+import { dayKey, dayRange } from '../lib/days';
+import { describeRules, formatHectares } from '../lib/format';
 import { machinesInside } from '../lib/geo';
-import type { GeoJSONLineString, GeoJSONPolygon } from '../lib/types';
+import type { Geofence, GeoJSONLineString, GeoJSONPolygon } from '../lib/types';
+import { useNow } from '../lib/useNow';
 import MapFrame from '../map/MapFrame';
+import MapBanner from '../map/MapBanner';
 import MapLegend from '../map/MapLegend';
-
-const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 function NameFieldForm({ onSave, onDiscard }: { onSave: (name: string) => Promise<boolean>; onDiscard: () => void }) {
   const [name, setName] = useState('');
@@ -65,7 +69,22 @@ function NameFieldForm({ onSave, onDiscard }: { onSave: (name: string) => Promis
 }
 
 export default function FieldsPage() {
-  const { geofences, devices, createGeofence, deleteGeofence, loaded } = useAppData();
+  const { geofences, devices, createGeofence, loaded } = useAppData();
+  const now = useNow(60_000);
+  // Hectares worked today per field, fetched again once a minute.
+  const coverage = useFetch('today', (token) => api.getCoverage(token, dayRange(dayKey(new Date()))), now.getTime());
+
+  function rulesOf(g: Geofence): string | null {
+    const rules = describeRules(g.speed_limit_kmh, g.max_stay_minutes);
+    return rules && `Rules: ${rules}`;
+  }
+
+  function workedToday(id: string): string | null {
+    const c = coverage.data?.fields.find((f) => f.geofence_id === id);
+    if (!c) return null;
+    return `${formatHectares(c.worked_ha)} of ${formatHectares(c.area_ha)} worked today`;
+  }
+  const toasts = useToasts();
   const [drawing, setDrawing] = useState(false);
   const [pending, setPending] = useState<GeoJSONPolygon | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -80,6 +99,7 @@ export default function FieldsPage() {
     if (!pending) return false;
     const field = await createGeofence(name, pending);
     if (!field) return false;
+    toasts.success(`Field ${field.name} saved.`);
     setPending(null);
     setSelectedId(field.id);
     return true;
@@ -89,11 +109,6 @@ export default function FieldsPage() {
     <>
       <PageHeader
         title="Fields"
-        summary={
-          geofences.length === 0
-            ? 'No fields yet.'
-            : `${countWord(geofences.length)} ${plural(geofences.length, 'field', 'fields')}. An alert is raised when a machine enters or leaves one.`
-        }
         actions={
           <Button
             variant="primary"
@@ -121,12 +136,12 @@ export default function FieldsPage() {
             <>
               <MapLegend routes={false} />
               {drawing && (
-                <div className="absolute top-3 left-3 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-3 rounded-md border border-line bg-surface px-4 py-2.5 text-[13.5px]">
+                <MapBanner>
                   <span>Click to place the corners of the field. Click the first corner again to close it.</span>
                   <Button size="sm" onClick={() => setDrawing(false)}>
                     Cancel
                   </Button>
-                </div>
+                </MapBanner>
               )}
             </>
           }
@@ -144,40 +159,36 @@ export default function FieldsPage() {
             <ul className="m-0 list-none p-0 pb-3">
               {geofences.map((g) => {
                 const inside = machinesInside(g, devices);
-                const active = g.id === selectedId;
                 return (
-                  <li key={g.id} className={`border-t border-line-soft first:border-t-0 ${active ? 'bg-primary-soft' : ''}`}>
-                    <div className="flex items-center gap-3 px-5 py-3">
-                      <button
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setSelectedId(active ? null : g.id)}
-                        className="min-w-0 flex-1 text-left"
-                      >
+                  <li key={g.id} className="border-t border-line-soft first:border-t-0">
+                    {/* The whole row opens the field; pointing at it lights the field up on the map. */}
+                    <Link
+                      to={`/fields/${g.id}`}
+                      onMouseEnter={() => setSelectedId(g.id)}
+                      onMouseLeave={() => setSelectedId(null)}
+                      onFocus={() => setSelectedId(g.id)}
+                      onBlur={() => setSelectedId(null)}
+                      className="group flex items-center gap-3 px-5 py-3 text-ink no-underline hover:bg-sunken"
+                    >
+                      <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold">{g.name}</span>
                         <span className="block text-[12.5px] text-muted">
                           {inside.length === 0
                             ? 'No machines inside'
                             : `${inside.map((d) => d.name).join(', ')} inside`}
                         </span>
-                        <span className="block text-[12px] text-muted">Added {dateFormat.format(new Date(g.created_at))}</span>
-                      </button>
-                      <ConfirmButton
-                        label="Delete"
-                        confirmLabel="Confirm"
-                        onConfirm={async () => {
-                          if (await deleteGeofence(g.id) && selectedId === g.id) setSelectedId(null);
-                        }}
-                      />
-                    </div>
+                        {rulesOf(g) && <span className="block text-[12.5px] text-muted">{rulesOf(g)}</span>}
+                        {workedToday(g.id) && (
+                          <span className="block text-[12.5px] text-muted">{workedToday(g.id)}</span>
+                        )}
+                      </span>
+                      <ChevronRightIcon className="shrink-0 text-muted opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-visible:opacity-100" />
+                    </Link>
                   </li>
                 );
               })}
             </ul>
           )}
-          <p className="m-0 mt-auto border-t border-line-soft px-5 py-3 text-[12.5px] text-muted">
-            Deleting a field also deletes its alerts.
-          </p>
         </aside>
       </div>
     </>

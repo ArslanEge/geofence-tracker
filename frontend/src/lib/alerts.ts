@@ -1,11 +1,22 @@
+import { formatDuration } from './format';
 import type { Alarm, AlarmKind } from './types';
 
+// CSS variables, so they follow the theme.
 export const ALERT_COLORS: Record<AlarmKind, string> = {
-  enter: '#16A34A',
-  exit: '#D97706',
-  speed: '#DC2626',
-  max_stay: '#DC2626',
-  no_signal: '#DC2626',
+  enter: 'var(--color-working)',
+  exit: 'var(--color-paused)',
+  speed: 'var(--color-danger)',
+  max_stay: 'var(--color-danger)',
+  no_signal: 'var(--color-danger)',
+};
+
+// Text on the pale tint of the alert colour.
+export const ALERT_TEXT_COLORS: Record<AlarmKind, string> = {
+  enter: 'var(--color-on-primary-soft)',
+  exit: 'var(--color-paused-text)',
+  speed: 'var(--color-danger-text)',
+  max_stay: 'var(--color-danger-text)',
+  no_signal: 'var(--color-danger-text)',
 };
 
 export const ALERT_LABELS: Record<AlarmKind, string> = {
@@ -30,7 +41,8 @@ export function describeAlertAction(alarm: Alarm): string {
     case 'max_stay':
       return `has been in ${field} for ${value} min, longer than allowed.`;
     case 'no_signal':
-      return `has not reported for ${value} s.`;
+      // Seconds under a minute, else "28 min" / "1 h 5 min".
+      return `has not reported for ${value !== null && value >= 60 ? formatDuration(value) : `${value} s`}.`;
   }
 }
 

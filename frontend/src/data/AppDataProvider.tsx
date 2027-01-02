@@ -3,7 +3,16 @@ import type { ReactNode } from 'react';
 import * as api from '../lib/api';
 import { connectRealtime } from '../lib/realtime';
 import type { ConnectionState, ServerEvent } from '../lib/realtime';
-import type { Alarm, Device, Geofence, GeoJSONLineString, GeoJSONPolygon, SimAction } from '../lib/types';
+import type {
+  Alarm,
+  Device,
+  FieldRules,
+  Geofence,
+  GeoJSONLineString,
+  GeoJSONPolygon,
+  MachineChanges,
+  SimAction,
+} from '../lib/types';
 import { AppDataContext } from './context';
 import type { AppData } from './context';
 
@@ -130,13 +139,9 @@ export default function AppDataProvider({ token, email, onLogout, children }: Ap
         case 'alarm': {
           const alarm = event.data;
           setAlarms((prev) => [alarm, ...prev.filter((a) => a.id !== alarm.id)]);
-          setLatestAlarm(alarm);
-          break;
-        }
-        case 'alarms_reviewed': {
-          const reviewed = new Set(event.data.ids);
-          const at = event.data.reviewed_at;
-          setAlarms((prev) => prev.map((a) => (reviewed.has(a.id) ? { ...a, reviewed_at: a.reviewed_at ?? at } : a)));
+          // Only broken rules pop up; entering and leaving fields happen all
+          // the time and stay in the alert lists.
+          if (alarm.kind !== 'enter' && alarm.kind !== 'exit') setLatestAlarm(alarm);
           break;
         }
       }
@@ -260,6 +265,36 @@ export default function AppDataProvider({ token, email, onLogout, children }: Ap
     [token, handleError],
   );
 
+  const updateDevice = useCallback(
+    async (id: string, changes: MachineChanges) => {
+      try {
+        const device = await api.updateDevice(token, id, changes);
+        setDevices((prev) => upsert(prev, device));
+        setError(null);
+        return device;
+      } catch (err) {
+        handleError(err, 'Could not save the machine.');
+        return null;
+      }
+    },
+    [token, handleError],
+  );
+
+  const setFieldRules = useCallback(
+    async (id: string, rules: FieldRules) => {
+      try {
+        const field = await api.setFieldRules(token, id, rules);
+        setGeofences((prev) => prev.map((g) => (g.id === field.id ? field : g)));
+        setError(null);
+        return field;
+      } catch (err) {
+        handleError(err, 'Could not save the rules.');
+        return null;
+      }
+    },
+    [token, handleError],
+  );
+
   const value = useMemo<AppData>(
     () => ({
       token,
@@ -282,6 +317,9 @@ export default function AppDataProvider({ token, email, onLogout, children }: Ap
       createGeofence,
       deleteGeofence,
       loadTrack,
+      updateDevice,
+      setFieldRules,
+      reportError: handleError,
     }),
     [
       token,
@@ -302,6 +340,9 @@ export default function AppDataProvider({ token, email, onLogout, children }: Ap
       createGeofence,
       deleteGeofence,
       loadTrack,
+      updateDevice,
+      setFieldRules,
+      handleError,
     ],
   );
 

@@ -27,7 +27,6 @@
   --color-sidebar-label: #7fa38a;
   --color-sidebar-meta: #93b59e;
   --color-sidebar-divider: #1c3b29;
-  --color-sidebar-dot: #4ade80;
 
   --color-working: #16a34a;
   --color-paused: #d97706;
@@ -41,11 +40,68 @@
 
   --color-chart-bar: #86c79a;
 
+  /* Links, toasts and the backdrop behind dialogs. */
+  --color-link: #166534;
+  --color-toast: #14231a;
+  --color-scrim: rgb(20 35 26 / 0.4);
+
+  /* Drawn on the map and in its legend (see src/map/mapColors.ts). */
+  --color-map-field: #dcefd3;
+  --color-map-worked: #4d9e63;
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
 
   --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Dark theme "Charcoal": green-tinted near-black surfaces in steps
+   (sidebar darkest, then page, cards, map), green kept as the accent,
+   the status hues a little brighter.
+   Set by lib/theme.ts as <html data-theme="dark">. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-primary: #15803d;
+  --color-primary-hover: #16a34a;
+  --color-primary-pressed: #166534;
+  --color-primary-soft: #153a24;
+  --color-on-primary-soft: #86efac;
+
+  --color-page: #141716;
+  --color-surface: #1a1e1c;
+  --color-sunken: #171a19;
+  --color-ink: #eef1ee;
+  --color-ink-soft: #cbd1cc;
+  --color-muted: #9ba59e;
+  --color-line: #2a2f2c;
+  --color-line-soft: #222624;
+
+  --color-sidebar: #0f1211;
+  --color-sidebar-active: #1f2b24;
+  --color-sidebar-text: #d5ddd7;
+  --color-sidebar-label: #7d8a81;
+  --color-sidebar-meta: #8e9a92;
+  --color-sidebar-divider: #1f2421;
+
+  --color-working: #22c55e;
+  --color-paused: #f59e0b;
+  --color-stopped: #747d77;
+  --color-danger: #ef4444;
+  --color-danger-soft: #3a1717;
+  --color-danger-text: #fca5a5;
+  --color-paused-soft: #3b2b10;
+  --color-paused-text: #fcd34d;
+  --color-stopped-soft: #242826;
+
+  --color-chart-bar: #3f9a5b;
+
+  --color-link: #6ee7a0;
+  --color-toast: #2a2f2c;
+  --color-scrim: rgb(0 0 0 / 0.55);
+
+  --color-map-field: #1d3a28;
+  --color-map-worked: #3f9a5b;
 }
 
 @layer base {
@@ -75,6 +131,19 @@
     cursor: pointer;
   }
 
+  /* No stepper arrows in number boxes: they look different in every
+     browser and sit on top of the unit. */
+  input[type='number'] {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
   button:disabled {
     cursor: not-allowed;
   }
@@ -86,10 +155,52 @@
   display: none;
 }
 
-.geofence-map .maplibregl-ctrl-group {
+.geofence-map .maplibregl-ctrl-group,
+.geofence-map .maplibregl-ctrl-group:not(:empty) {
   border-radius: var(--radius-md);
+  /* MapLibre adds a 2 px shadow ring; the 1 px border is enough. */
   box-shadow: none;
   border: 1px solid var(--color-line);
+}
+
+/* Map buttons: thin icons like the rest of the app instead of MapLibre's
+   heavy ones, at the same 16 px size; full screen sits close under zoom. */
+.geofence-map .maplibregl-ctrl button.maplibregl-ctrl-zoom-in .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E");
+  background-size: 16px 16px;
+}
+.geofence-map .maplibregl-ctrl button.maplibregl-ctrl-zoom-out .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+  background-size: 16px 16px;
+}
+.geofence-map .maplibregl-ctrl-group:has(.maplibregl-ctrl-fullscreen, .maplibregl-ctrl-shrink) {
+  margin-top: 6px;
+}
+.geofence-map .maplibregl-ctrl button.maplibregl-ctrl-fullscreen .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2'/%3E%3C/svg%3E");
+  background-size: 16px 16px;
+}
+.geofence-map .maplibregl-ctrl button.maplibregl-ctrl-shrink .maplibregl-ctrl-icon {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23333' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 4v3a2 2 0 0 1-2 2H4M15 4v3a2 2 0 0 0 2 2h3M20 15h-3a2 2 0 0 0-2 2v3M4 15h3a2 2 0 0 1 2 2v3'/%3E%3C/svg%3E");
+  background-size: 16px 16px;
+}
+
+/* MapLibre's controls are white with dark icons; in the dark theme they
+   take the card colour and the icons are inverted. */
+:root[data-theme='dark'] .geofence-map .maplibregl-ctrl-group,
+:root[data-theme='dark'] .geofence-map .maplibregl-ctrl-attrib {
+  background: var(--color-surface);
+  color: var(--color-ink-soft);
+}
+:root[data-theme='dark'] .geofence-map .maplibregl-ctrl-group button + button {
+  border-top-color: var(--color-line);
+}
+:root[data-theme='dark'] .geofence-map .maplibregl-ctrl-icon,
+:root[data-theme='dark'] .geofence-map .maplibregl-ctrl-attrib-button {
+  filter: invert(1);
+}
+:root[data-theme='dark'] .geofence-map .maplibregl-ctrl-attrib a {
+  color: var(--color-ink-soft);
 }
 
 /* The live dot pulses slowly while the WebSocket is connected. */
@@ -113,6 +224,43 @@
     opacity: 1;
     transform: translateY(0);
   }
+}
+
+/* The top toast drops in; dialogs fade and rise slightly. */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: -50% -16px;
+  }
+  to {
+    opacity: 1;
+    translate: -50% 0;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+}
+
+@utility animate-toast-in {
+  animation: toast-in 320ms var(--ease-enter);
+}
+
+@utility animate-fade-in {
+  animation: fade-in 160ms ease-out;
+}
+
+@utility animate-dialog-in {
+  animation: dialog-in 220ms var(--ease-enter);
 }
 
 @utility animate-live {

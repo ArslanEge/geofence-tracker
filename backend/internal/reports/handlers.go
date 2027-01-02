@@ -97,10 +97,6 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		fail("previous alerts", err)
 		return
 	}
-	if alerts.Unreviewed, err = h.reports.CountUnreviewed(ctx, userID); err != nil {
-		fail("unreviewed alerts", err)
-		return
-	}
 
 	stats, err := h.reports.MachineStats(ctx, userID, rng.Since, rng.Until, h.now())
 	if err != nil {

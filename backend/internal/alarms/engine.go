@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"geofence-tracker/backend/internal/alarms/db"
+	devicesdb "geofence-tracker/backend/internal/devices/db"
 )
 
 // Position is a device's newly reported position.
@@ -29,7 +30,15 @@ type Position struct {
 	At         time.Time
 	// SpeedKmh is nil when the speed could not be worked out.
 	SpeedKmh *float64
+	// PrevAt is when the device reported before this, nil for its first
+	// report.
+	PrevAt *time.Time
 }
+
+// MaxSilence is the longest gap between two reports that still counts as
+// one stay in a field: the same limit after which a running machine has
+// no signal.
+const MaxSilence = devicesdb.SignalTimeout
 
 // Evaluate compares p with the fields the device was inside before, opens
 // and closes visits, checks the field rules and returns the new alarms
@@ -47,6 +56,22 @@ func Evaluate(ctx context.Context, q *db.Queries, p Position) ([]db.Alarm, error
 	open, err := q.ListOpenVisits(ctx, p.DeviceID)
 	if err != nil {
 		return nil, err
+	}
+
+	// After a silence (no signal, stopped, paused without reports) nothing
+	// is known about where the machine was, so its visits ended at the last
+	// report before the gap. Usually WatchSignal has already closed them;
+	// this covers gaps it did not see, such as the seeded history. If the
+	// machine is back inside a field, a new visit starts without an "enter"
+	// alert: it did not cross the edge, it came back on air.
+	resumed := afterSilence(p)
+	if resumed {
+		for _, v := range open {
+			if err := q.EndVisit(ctx, v.VisitID, *p.PrevAt); err != nil {
+				return nil, err
+			}
+		}
+		open = nil
 	}
 
 	before := make([]db.GeofenceRef, len(open))
@@ -82,12 +107,15 @@ func Evaluate(ctx context.Context, q *db.Queries, p Position) ([]db.Alarm, error
 		if err != nil {
 			return nil, err
 		}
+		current = append(current, db.OpenVisit{VisitID: visitID, Geofence: g, EnteredAt: p.At})
+		if resumed {
+			continue
+		}
 		a, err := record(ctx, q, p, &g, db.KindEnter, nil)
 		if err != nil {
 			return nil, err
 		}
 		alarms = append(alarms, a)
-		current = append(current, db.OpenVisit{VisitID: visitID, Geofence: g, EnteredAt: p.At})
 	}
 
 	for _, v := range current {
@@ -108,6 +136,12 @@ func Evaluate(ctx context.Context, q *db.Queries, p Position) ([]db.Alarm, error
 	}
 
 	return alarms, nil
+}
+
+// afterSilence reports whether p is the first report after the device
+// was quiet for longer than MaxSilence.
+func afterSilence(p Position) bool {
+	return p.PrevAt != nil && p.At.Sub(*p.PrevAt) > MaxSilence
 }
 
 // breach is a rule that was broken during a visit.

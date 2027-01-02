@@ -53,6 +53,10 @@ services:
       MQTT_BROKER_URL: tcp://mosquitto:1883
       # No default on purpose: the stack refuses to start without a secret.
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set - copy .env.example to .env and set it}
+      # A demo account with a seeded farm, created on the first start only.
+      SEED_DEMO: ${SEED_DEMO:-true}
+      DEMO_EMAIL: ${DEMO_EMAIL:-demo@geofence.test}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo1234}
     ports:
       # Published for the Vite dev server (npm run dev), which proxies /api here.
       - "8080:8080"

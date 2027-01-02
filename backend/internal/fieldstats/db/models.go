@@ -20,6 +20,13 @@ type Coverage struct {
 	WorkedArea json.RawMessage `json:"worked_area,omitempty"`
 }
 
+// MachineCoverage is how much field ground one machine worked in a time
+// range. WorkedArea is nil when it worked none.
+type MachineCoverage struct {
+	WorkedHa   float64         `json:"worked_ha"`
+	WorkedArea json.RawMessage `json:"worked_area,omitempty"`
+}
+
 // Visit is one stay of a machine in a field. ExitedAt is nil while the
 // machine is still inside.
 type Visit struct {

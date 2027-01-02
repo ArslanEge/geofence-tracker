@@ -19,8 +19,7 @@ export type ServerEvent =
   | { type: 'position'; data: PositionUpdate }
   | { type: 'device_updated'; data: Device }
   | { type: 'device_deleted'; data: { device_id: string } }
-  | { type: 'alarm'; data: Alarm }
-  | { type: 'alarms_reviewed'; data: { ids: string[]; reviewed_at: string } };
+  | { type: 'alarm'; data: Alarm };
 
 export type ConnectionState = 'connecting' | 'live' | 'reconnecting';
 

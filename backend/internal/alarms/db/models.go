@@ -52,9 +52,8 @@ type Alarm struct {
 	// Value is the measured number behind the alert: km/h for "speed",
 	// minutes inside for "max_stay", seconds since the last position for
 	// "no_signal". nil for "enter" and "exit".
-	Value      *float64   `json:"value"`
-	Lat        float64    `json:"lat"`
-	Lon        float64    `json:"lon"`
-	OccurredAt time.Time  `json:"occurred_at"`
-	ReviewedAt *time.Time `json:"reviewed_at"`
+	Value      *float64  `json:"value"`
+	Lat        float64   `json:"lat"`
+	Lon        float64   `json:"lon"`
+	OccurredAt time.Time `json:"occurred_at"`
 }

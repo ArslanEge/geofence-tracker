@@ -23,7 +23,9 @@ type Notifier interface {
 const SignalCheckInterval = 10 * time.Second
 
 // WatchSignal raises a "no_signal" alert for every running machine that
-// has not reported for longer than devicesdb.SignalTimeout. A missing
+// has not reported for longer than devicesdb.SignalTimeout, and ends the
+// field visits of every machine that has gone quiet (running, paused or
+// stopped), so time without reports is not counted as time in a field. A missing
 // message can't trigger anything by itself, so this has to poll. Each
 // outage is reported once: the machine is marked until its next position
 // or its next start/pause/stop. It returns when ctx is cancelled.
@@ -38,6 +40,9 @@ func WatchSignal(ctx context.Context, pool *pgxpool.Pool, notifier Notifier) {
 		case now := <-ticker.C:
 			if err := checkSignal(ctx, pool, notifier, now); err != nil {
 				log.Printf("alarms: no-signal check failed: %v", err)
+			}
+			if _, err := db.New(pool).EndSilentVisits(ctx, now.Add(-MaxSilence)); err != nil {
+				log.Printf("alarms: could not end the visits of silent machines: %v", err)
 			}
 		}
 	}

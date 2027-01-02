@@ -90,6 +90,23 @@ func (q *Queries) EndVisit(ctx context.Context, visitID int64, at time.Time) err
 	return err
 }
 
+const endSilentVisits = `
+UPDATE geofence_visits v
+SET exited_at = GREATEST(d.last_seen_at, v.entered_at)
+FROM devices d
+WHERE v.device_id = d.id
+  AND v.exited_at IS NULL
+  AND (d.last_seen_at IS NULL OR d.last_seen_at < $1)
+`
+
+// EndSilentVisits closes the open visits of every machine that has not
+// reported since `before`, at its last report, and returns how many it
+// closed (see queries/alarms.sql).
+func (q *Queries) EndSilentVisits(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := q.db.Exec(ctx, endSilentVisits, before)
+	return tag.RowsAffected(), err
+}
+
 const markVisitSpeedAlerted = `UPDATE geofence_visits SET speed_alerted = true WHERE id = $1`
 
 func (q *Queries) MarkVisitSpeedAlerted(ctx context.Context, visitID int64) error {
@@ -107,7 +124,7 @@ func (q *Queries) MarkVisitMaxStayAlerted(ctx context.Context, visitID int64) er
 const createAlarm = `
 INSERT INTO alarms (user_id, device_id, geofence_id, kind, value, lat, lon, occurred_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, user_id, device_id, geofence_id, kind, value, lat, lon, occurred_at, reviewed_at
+RETURNING id, user_id, device_id, geofence_id, kind, value, lat, lon, occurred_at
 `
 
 type CreateAlarmParams struct {
@@ -129,13 +146,13 @@ func (q *Queries) CreateAlarm(ctx context.Context, p CreateAlarmParams) (Alarm, 
 
 	var a Alarm
 	err := row.Scan(&a.ID, &a.UserID, &a.DeviceID, &a.GeofenceID, &a.Kind, &a.Value,
-		&a.Lat, &a.Lon, &a.OccurredAt, &a.ReviewedAt)
+		&a.Lat, &a.Lon, &a.OccurredAt)
 	return a, err
 }
 
 const alarmColumns = `a.id, a.user_id, a.device_id, d.name AS device_name,
        a.geofence_id, g.name AS geofence_name,
-       a.kind, a.value, a.lat, a.lon, a.occurred_at, a.reviewed_at`
+       a.kind, a.value, a.lat, a.lon, a.occurred_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -144,7 +161,7 @@ type rowScanner interface {
 func scanAlarm(row rowScanner) (Alarm, error) {
 	var a Alarm
 	err := row.Scan(&a.ID, &a.UserID, &a.DeviceID, &a.DeviceName, &a.GeofenceID, &a.GeofenceName,
-		&a.Kind, &a.Value, &a.Lat, &a.Lon, &a.OccurredAt, &a.ReviewedAt)
+		&a.Kind, &a.Value, &a.Lat, &a.Lon, &a.OccurredAt)
 	return a, err
 }
 
@@ -155,25 +172,23 @@ JOIN devices d ON d.id = a.device_id
 LEFT JOIN geofences g ON g.id = a.geofence_id
 WHERE a.user_id = $1
   AND ($2::text IS NULL OR a.kind = $2)
-  AND ($3::boolean IS NULL OR (a.reviewed_at IS NOT NULL) = $3)
-  AND ($4::uuid IS NULL OR a.device_id = $4)
-  AND ($5::uuid IS NULL OR a.geofence_id = $5)
+  AND ($3::uuid IS NULL OR a.device_id = $3)
+  AND ($4::uuid IS NULL OR a.geofence_id = $4)
 ORDER BY a.occurred_at DESC
-LIMIT $6
+LIMIT $5
 `
 
 // ListAlarmsParams filters the alarm list. A nil field means "any".
 type ListAlarmsParams struct {
 	UserID     uuid.UUID
 	Kind       *string
-	Reviewed   *bool
 	DeviceID   *uuid.UUID
 	GeofenceID *uuid.UUID
 	Limit      int
 }
 
 func (q *Queries) ListAlarms(ctx context.Context, p ListAlarmsParams) ([]Alarm, error) {
-	rows, err := q.db.Query(ctx, listAlarms, p.UserID, p.Kind, p.Reviewed, p.DeviceID, p.GeofenceID, p.Limit)
+	rows, err := q.db.Query(ctx, listAlarms, p.UserID, p.Kind, p.DeviceID, p.GeofenceID, p.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -188,60 +203,4 @@ func (q *Queries) ListAlarms(ctx context.Context, p ListAlarmsParams) ([]Alarm, 
 		alarms = append(alarms, a)
 	}
 	return alarms, rows.Err()
-}
-
-const reviewAlarm = `
-WITH reviewed AS (
-    UPDATE alarms
-    SET reviewed_at = COALESCE(reviewed_at, $3)
-    WHERE id = $1 AND user_id = $2
-    RETURNING *
-)
-SELECT r.id, r.user_id, r.device_id, d.name AS device_name,
-       r.geofence_id, g.name AS geofence_name,
-       r.kind, r.value, r.lat, r.lon, r.occurred_at, r.reviewed_at
-FROM reviewed r
-JOIN devices d ON d.id = r.device_id
-LEFT JOIN geofences g ON g.id = r.geofence_id
-`
-
-// ReviewAlarm marks one alarm as reviewed. Reviewing it again keeps the
-// first time. Returns pgx.ErrNoRows if the user has no such alarm.
-func (q *Queries) ReviewAlarm(ctx context.Context, id, userID uuid.UUID, at time.Time) (Alarm, error) {
-	return scanAlarm(q.db.QueryRow(ctx, reviewAlarm, id, userID, at))
-}
-
-const reviewAllAlarms = `
-UPDATE alarms
-SET reviewed_at = $2
-WHERE user_id = $1 AND reviewed_at IS NULL
-RETURNING id
-`
-
-// ReviewAllAlarms marks every unreviewed alarm of the user as reviewed and
-// returns their IDs.
-func (q *Queries) ReviewAllAlarms(ctx context.Context, userID uuid.UUID, at time.Time) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, reviewAllAlarms, userID, at)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	ids := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
-}
-
-const countUnreviewedAlarms = `SELECT count(*) FROM alarms WHERE user_id = $1 AND reviewed_at IS NULL`
-
-func (q *Queries) CountUnreviewedAlarms(ctx context.Context, userID uuid.UUID) (int64, error) {
-	var n int64
-	err := q.db.QueryRow(ctx, countUnreviewedAlarms, userID).Scan(&n)
-	return n, err
 }

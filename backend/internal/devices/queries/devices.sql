@@ -2,7 +2,7 @@
 -- db/devices.sql.go, deviceColumns):
 --   id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
 --   last_lat, last_lon, last_seen_at, created_at,
---   kind, working_width_m, last_speed_kmh, last_heading_deg,
+--   kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
 --   ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress
 
 -- name: CreateDevice :one
@@ -10,13 +10,13 @@ INSERT INTO devices (user_id, name)
 VALUES ($1, $2)
 RETURNING id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
           last_lat, last_lon, last_seen_at, created_at,
-          kind, working_width_m, last_speed_kmh, last_heading_deg,
+          kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
           ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress;
 
 -- name: ListDevicesByUser :many
 SELECT id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
        last_lat, last_lon, last_seen_at, created_at,
-       kind, working_width_m, last_speed_kmh, last_heading_deg,
+       kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
        ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress
 FROM devices
 WHERE user_id = $1
@@ -25,14 +25,14 @@ ORDER BY created_at DESC;
 -- name: ListAllDevices :many
 SELECT id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
        last_lat, last_lon, last_seen_at, created_at,
-       kind, working_width_m, last_speed_kmh, last_heading_deg,
+       kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
        ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress
 FROM devices;
 
 -- name: GetDevice :one
 SELECT id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
        last_lat, last_lon, last_seen_at, created_at,
-       kind, working_width_m, last_speed_kmh, last_heading_deg,
+       kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
        ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress
 FROM devices
 WHERE id = $1 AND user_id = $2;
@@ -47,7 +47,7 @@ SET route = ST_SetSRID(ST_GeomFromGeoJSON($3), 4326)
 WHERE id = $1 AND user_id = $2
 RETURNING id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
           last_lat, last_lon, last_seen_at, created_at,
-          kind, working_width_m, last_speed_kmh, last_heading_deg,
+          kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
           ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress;
 
 -- name: SetDeviceSimStatus :one
@@ -56,16 +56,16 @@ SET sim_status = $3, signal_lost_at = NULL
 WHERE id = $1 AND user_id = $2
 RETURNING id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
           last_lat, last_lon, last_seen_at, created_at,
-          kind, working_width_m, last_speed_kmh, last_heading_deg,
+          kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
           ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress;
 
 -- name: UpdateDeviceDetails :one
 UPDATE devices
-SET name = $3, kind = $4, working_width_m = $5
+SET name = $3, kind = $4, working_width_m = $5, sim_speed_kmh = $6
 WHERE id = $1 AND user_id = $2
 RETURNING id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
           last_lat, last_lon, last_seen_at, created_at,
-          kind, working_width_m, last_speed_kmh, last_heading_deg,
+          kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
           ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress;
 
 -- name: PreviousFix :one
@@ -98,5 +98,5 @@ WHERE sim_status = 'running'
   AND last_seen_at < $1::timestamptz - make_interval(secs => $2)
 RETURNING id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
           last_lat, last_lon, last_seen_at, created_at,
-          kind, working_width_m, last_speed_kmh, last_heading_deg,
+          kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
           ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress;

@@ -28,9 +28,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// DefaultSpeedKmh is the speed a simulated device drives along its route.
-const DefaultSpeedKmh = 30.0
-
 // publishTimeout bounds how long an HTTP request waits for the broker to
 // acknowledge a command. Without it, a request could hang while the client
 // is reconnecting.
@@ -42,6 +39,16 @@ type Command struct {
 	State    string          `json:"state"` // "running" or "paused"
 	Route    json.RawMessage `json:"route"` // GeoJSON LineString
 	SpeedKmh float64         `json:"speed_kmh"`
+	// From is the machine's last reported position, if any. The simulator
+	// starts the machine on the closest point of its route instead of at
+	// the route's first point, so restarting it doesn't make machines jump.
+	From *Position `json:"from,omitempty"`
+}
+
+// Position is a WGS84 coordinate.
+type Position struct {
+	Lat float64 `json:"lat"`
+	Lon float64 `json:"lon"`
 }
 
 // CommandTopic returns the command topic for one device.

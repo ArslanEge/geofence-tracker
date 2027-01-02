@@ -65,9 +65,6 @@ GROUP BY kind, hour;
 -- name: CountAlerts :one
 SELECT count(*) FROM alarms WHERE user_id = $1 AND occurred_at >= $2 AND occurred_at < $3;
 
--- name: CountUnreviewed :one
-SELECT count(*) FROM alarms WHERE user_id = $1 AND reviewed_at IS NULL;
-
 -- name: MachinesInFields :one
 SELECT count(DISTINCT v.device_id)
 FROM geofence_visits v

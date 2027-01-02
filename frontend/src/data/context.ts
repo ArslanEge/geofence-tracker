@@ -3,9 +3,11 @@ import type { ConnectionState } from '../lib/realtime';
 import type {
   Alarm,
   Device,
+  FieldRules,
   Geofence,
   GeoJSONLineString,
   GeoJSONPolygon,
+  MachineChanges,
   SimAction,
   Track,
 } from '../lib/types';
@@ -38,6 +40,10 @@ export interface AppData {
   createGeofence: (name: string, area: GeoJSONPolygon) => Promise<Geofence | null>;
   deleteGeofence: (id: string) => Promise<boolean>;
   loadTrack: (deviceId: string, from: Date, to: Date) => Promise<Track | null>;
+  updateDevice: (id: string, changes: MachineChanges) => Promise<Device | null>;
+  setFieldRules: (id: string, rules: FieldRules) => Promise<Geofence | null>;
+  // Shows an error from a request a page made itself (see useFetch).
+  reportError: (err: unknown, fallback: string) => void;
 }
 
 export const AppDataContext = createContext<AppData | null>(null);

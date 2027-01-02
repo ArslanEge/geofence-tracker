@@ -2,22 +2,10 @@
 // headers, a space before units.
 
 const timeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
-const headerDateFormat = new Intl.DateTimeFormat('en-GB', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-});
 const shortDateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 
 export function formatTime(value: string | Date): string {
   return timeFormat.format(new Date(value));
-}
-
-// "Friday, 1 January"
-export function formatHeaderDate(value: Date): string {
-  const parts = headerDateFormat.formatToParts(value);
-  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value;
-  return `${part('weekday')}, ${part('day')} ${part('month')}`;
 }
 
 // "Today", "Yesterday" or "29 Dec", used to group lists by day.
@@ -54,26 +42,34 @@ export function isSameDay(a: Date, b: Date): boolean {
   return startOfDay(a).getTime() === startOfDay(b).getTime();
 }
 
-const NUMBER_WORDS = [
-  'No',
-  'One',
-  'Two',
-  'Three',
-  'Four',
-  'Five',
-  'Six',
-  'Seven',
-  'Eight',
-  'Nine',
-  'Ten',
-];
-
-// "Six" for 6, "12" for 12. Used at the start of header sentences.
-export function countWord(n: number, lowercase = false): string {
-  const word = n >= 0 && n < NUMBER_WORDS.length ? NUMBER_WORDS[n] : String(n);
-  return lowercase ? word.toLowerCase() : word;
-}
-
 export function plural(n: number, one: string, many: string): string {
   return n === 1 ? one : many;
+}
+
+// "45 min", "2 h 5 min", "under 1 min", "0 min"
+export function formatDuration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  if (minutes === 0 && seconds >= 1) return 'under 1 min';
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+// "12.4 km", "850 m"
+export function formatDistance(metres: number): string {
+  return metres < 1000 ? `${Math.round(metres)} m` : `${(metres / 1000).toFixed(1)} km`;
+}
+
+// "20.2 ha"
+export function formatHectares(ha: number): string {
+  return `${ha < 10 ? ha.toFixed(2) : ha.toFixed(1)} ha`;
+}
+
+// "15 km/h limit, 2 h max stay", or null when the field has no rules.
+export function describeRules(speed: number | null, stayMinutes: number | null): string | null {
+  const parts: string[] = [];
+  if (speed !== null) parts.push(`${speed} km/h limit`);
+  if (stayMinutes !== null) parts.push(`${formatDuration(stayMinutes * 60)} max stay`);
+  return parts.length ? parts.join(', ') : null;
 }

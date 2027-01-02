@@ -35,7 +35,7 @@ var testRoute = json.RawMessage(`{"type":"LineString","coordinates":[[13.4,52.5]
 func TestSyncDevicePublishesRunningAndPaused(t *testing.T) {
 	for _, status := range []string{db.SimStatusRunning, db.SimStatusPaused} {
 		sim := newFakeSim()
-		d := db.Device{ID: uuid.New(), Route: testRoute, SimStatus: status}
+		d := db.Device{ID: uuid.New(), Route: testRoute, SimStatus: status, SimSpeedKmh: 12}
 
 		if err := syncDevice(sim, d); err != nil {
 			t.Fatalf("%s: unexpected error: %v", status, err)
@@ -44,9 +44,31 @@ func TestSyncDevicePublishesRunningAndPaused(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: expected a published command", status)
 		}
-		if cmd.State != status || string(cmd.Route) != string(testRoute) {
+		if cmd.State != status || string(cmd.Route) != string(testRoute) || cmd.SpeedKmh != 12 {
 			t.Errorf("%s: unexpected command %+v", status, cmd)
 		}
+	}
+}
+
+func TestSyncDeviceSendsTheLastPosition(t *testing.T) {
+	lat, lon := 52.61, 12.9
+	sim := newFakeSim()
+	d := db.Device{ID: uuid.New(), Route: testRoute, SimStatus: db.SimStatusRunning, SimSpeedKmh: 12, LastLat: &lat, LastLon: &lon}
+	if err := syncDevice(sim, d); err != nil {
+		t.Fatal(err)
+	}
+	from := sim.published[d.ID].From
+	if from == nil || from.Lat != lat || from.Lon != lon {
+		t.Errorf("command From = %+v, want %v, %v", from, lat, lon)
+	}
+
+	// A machine that never reported starts at the beginning of its route.
+	d2 := db.Device{ID: uuid.New(), Route: testRoute, SimStatus: db.SimStatusRunning, SimSpeedKmh: 12}
+	if err := syncDevice(sim, d2); err != nil {
+		t.Fatal(err)
+	}
+	if sim.published[d2.ID].From != nil {
+		t.Error("a machine without a position got a From")
 	}
 }
 

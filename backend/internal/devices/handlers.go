@@ -177,15 +177,19 @@ type updateRequest struct {
 	Name          *string  `json:"name"`
 	Kind          *string  `json:"kind"`
 	WorkingWidthM *float64 `json:"working_width_m"`
+	SimSpeedKmh   *float64 `json:"sim_speed_kmh"`
 }
 
 const (
 	minWorkingWidthM = 0.5
 	maxWorkingWidthM = 60
+	minSimSpeedKmh   = 1
+	maxSimSpeedKmh   = 120
 )
 
-// Update handles PATCH /devices/{id}: rename a machine, set its kind or
-// its working width.
+// Update handles PATCH /devices/{id}: rename a machine, set its kind, its
+// working width or its simulation speed. A new speed reaches a running
+// simulation straight away.
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	userID, id, ok := userAndDeviceID(w, r)
 	if !ok {
@@ -208,10 +212,12 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, kind, width := current.Name, current.Kind, current.WorkingWidthM
+	d := db.DeviceDetails{
+		Name: current.Name, Kind: current.Kind, WorkingWidthM: current.WorkingWidthM, SimSpeedKmh: current.SimSpeedKmh,
+	}
 	if req.Name != nil {
-		name = strings.TrimSpace(*req.Name)
-		if name == "" {
+		d.Name = strings.TrimSpace(*req.Name)
+		if d.Name == "" {
 			writeError(w, http.StatusBadRequest, "name can't be empty")
 			return
 		}
@@ -221,20 +227,34 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "kind must be one of: "+strings.Join(db.Kinds, ", "))
 			return
 		}
-		kind = *req.Kind
+		d.Kind = *req.Kind
 	}
 	if req.WorkingWidthM != nil {
 		if *req.WorkingWidthM < minWorkingWidthM || *req.WorkingWidthM > maxWorkingWidthM {
 			writeError(w, http.StatusBadRequest, "working_width_m must be between 0.5 and 60")
 			return
 		}
-		width = *req.WorkingWidthM
+		d.WorkingWidthM = *req.WorkingWidthM
+	}
+	if req.SimSpeedKmh != nil {
+		if *req.SimSpeedKmh < minSimSpeedKmh || *req.SimSpeedKmh > maxSimSpeedKmh {
+			writeError(w, http.StatusBadRequest, "sim_speed_kmh must be between 1 and 120")
+			return
+		}
+		d.SimSpeedKmh = *req.SimSpeedKmh
 	}
 
-	device, err := h.queries.UpdateDeviceDetails(r.Context(), id, userID, name, kind, width)
+	device, err := h.queries.UpdateDeviceDetails(r.Context(), id, userID, d)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not update device")
 		return
+	}
+
+	// The speed travels in the simulator's command, so send it again.
+	if device.SimSpeedKmh != current.SimSpeedKmh {
+		if err := syncDevice(h.sim, device); err != nil {
+			log.Printf("devices: could not send the new speed of %s to the simulator: %v", device.ID, err)
+		}
 	}
 
 	h.notifyUpdated(device)

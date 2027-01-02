@@ -64,6 +64,33 @@ func (p path) at(d float64) point {
 	return p.points[len(p.points)-1]
 }
 
+// locate returns how many meters along the path its point closest to pos
+// is. The simulator uses it to carry on from where a machine last was
+// instead of jumping back to the start of its route. Each segment is
+// treated as flat, in meters around its own latitude.
+func (p path) locate(pos point) float64 {
+	best, bestDist := 0.0, math.Inf(1)
+	for i := 1; i < len(p.points); i++ {
+		a, b := p.points[i-1], p.points[i]
+		// Local east/north meters with a as the origin.
+		mPerLon := earthRadiusMeters * math.Pi / 180 * math.Cos(a.Lat*math.Pi/180)
+		mPerLat := earthRadiusMeters * math.Pi / 180
+		bx, by := (b.Lon-a.Lon)*mPerLon, (b.Lat-a.Lat)*mPerLat
+		px, py := (pos.Lon-a.Lon)*mPerLon, (pos.Lat-a.Lat)*mPerLat
+
+		t := 0.0
+		if l2 := bx*bx + by*by; l2 > 0 {
+			t = math.Max(0, math.Min(1, (px*bx+py*by)/l2))
+		}
+		dist := math.Hypot(px-t*bx, py-t*by)
+		if dist < bestDist {
+			bestDist = dist
+			best = p.cum[i-1] + t*(p.cum[i]-p.cum[i-1])
+		}
+	}
+	return best
+}
+
 // pingPong maps an ever-growing travelled distance onto a route that is
 // driven to its end and then back to its start, over and over - like a
 // tractor working a field. It returns the distance from the route's start.

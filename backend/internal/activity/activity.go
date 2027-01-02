@@ -1,6 +1,6 @@
 // Package activity keeps a log of what each user did: added or deleted a
-// machine, drew a field, changed a rule, started a simulation, reviewed an
-// alert. Handlers record an entry after the change succeeded.
+// machine, drew a field, changed a rule, started a simulation. Handlers
+// record an entry after the change succeeded.
 package activity
 
 import (
@@ -29,15 +29,12 @@ const (
 	FieldAdded        = "field_added"
 	FieldDeleted      = "field_deleted"
 	FieldRulesChanged = "field_rules_changed"
-	AlertReviewed     = "alert_reviewed"
-	AlertsReviewed    = "alerts_reviewed"
 )
 
 // Subject types.
 const (
 	SubjectMachine = "machine"
 	SubjectField   = "field"
-	SubjectAlert   = "alert"
 )
 
 // Entry is what a handler records.

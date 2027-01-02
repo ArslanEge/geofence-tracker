@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -81,18 +80,22 @@ func (f *fleet) apply(client mqtt.Client, id string, cmd command, points []point
 	defer f.mu.Unlock()
 
 	paused := cmd.State == "paused"
-	key := fmt.Sprintf("%s|%g", cmd.Route, cmd.SpeedKmh)
+	key := string(cmd.Route)
 
 	if d, ok := f.devices[id]; ok {
 		if d.routeKey == key {
-			// Same route: only the running/paused state may have changed.
-			// Resuming continues from where the device was paused.
+			// Same route: the running/paused state or the speed may have
+			// changed. The device carries on from where it is.
 			if d.paused.Swap(paused) != paused {
 				log.Printf("simulator: device %s is now %s", id, cmd.State)
 			}
+			if d.setSpeedKmh(cmd.SpeedKmh) {
+				log.Printf("simulator: device %s now drives at %g km/h", id, cmd.SpeedKmh)
+			}
 			return
 		}
-		// A new route (or speed) means starting over from its first point.
+		// A new route: start again, from the point of it closest to where
+		// the machine is.
 		d.cancel()
 		delete(f.devices, id)
 		log.Printf("simulator: device %s got a new route, restarting", id)
@@ -107,10 +110,13 @@ func (f *fleet) apply(client mqtt.Client, id string, cmd command, points []point
 		id:       id,
 		routeKey: key,
 		path:     newPath(points),
-		speedMps: cmd.SpeedKmh * 1000 / 3600,
 		cancel:   cancel,
 	}
 	d.paused.Store(paused)
+	d.setSpeedKmh(cmd.SpeedKmh)
+	if cmd.From != nil {
+		d.traveled = d.path.locate(point{Lat: cmd.From.Lat, Lon: cmd.From.Lon})
+	}
 	f.devices[id] = d
 
 	f.wg.Add(1)
@@ -119,7 +125,7 @@ func (f *fleet) apply(client mqtt.Client, id string, cmd command, points []point
 		d.run(ctx, client, f.interval)
 	}()
 
-	log.Printf("simulator: device %s started (%s, %.0f m route, %g km/h)", id, cmd.State, d.path.total, cmd.SpeedKmh)
+	log.Printf("simulator: device %s started (%s, %.0f m route, %g km/h, at %.0f m)", id, cmd.State, d.path.total, cmd.SpeedKmh, d.traveled)
 }
 
 // stop ends one device's simulation, if it is running.

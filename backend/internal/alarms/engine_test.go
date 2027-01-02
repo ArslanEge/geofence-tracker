@@ -108,3 +108,27 @@ func TestCheckRules(t *testing.T) {
 		})
 	}
 }
+
+func TestAfterSilence(t *testing.T) {
+	at := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) *time.Time { t := at.Add(-d); return &t }
+
+	cases := []struct {
+		name   string
+		prevAt *time.Time
+		want   bool
+	}{
+		{"first report ever", nil, false},
+		{"one second after the last report", ago(time.Second), false},
+		{"exactly at the limit", ago(MaxSilence), false},
+		{"just over the limit", ago(MaxSilence + time.Second), true},
+		{"back the next morning", ago(14 * time.Hour), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := afterSilence(Position{At: at, PrevAt: c.prevAt}); got != c.want {
+				t.Errorf("afterSilence = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

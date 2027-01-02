@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,6 +70,7 @@ func ingest(ctx context.Context, pool *pgxpool.Pool, deviceID uuid.UUID, p paylo
 		Lon:        p.Lon,
 		At:         p.Timestamp,
 		SpeedKmh:   motion.SpeedKmh,
+		PrevAt:     prevAt(prev),
 	})
 	if err != nil {
 		return ingested{}, err
@@ -78,4 +80,20 @@ func ingest(ctx context.Context, pool *pgxpool.Pool, deviceID uuid.UUID, p paylo
 		return ingested{}, err
 	}
 	return ingested{owner: owner, motion: motion, alarms: newAlarms}, nil
+}
+
+func prevAt(prev *geo.Fix) *time.Time {
+	if prev == nil {
+		return nil
+	}
+	return &prev.At
+}
+
+// Ingest stores one position exactly as if the device had sent it over
+// MQTT: speed and heading, history, visits and alarms. It does not push
+// anything to browsers. The demo seeder (internal/seed) uses it to build a
+// realistic past from the same rules the live system runs.
+func Ingest(ctx context.Context, pool *pgxpool.Pool, deviceID uuid.UUID, lat, lon float64, at time.Time) error {
+	_, err := ingest(ctx, pool, deviceID, payload{Lat: lat, Lon: lon, Timestamp: at})
+	return err
 }

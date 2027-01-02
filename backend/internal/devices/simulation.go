@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,11 +31,15 @@ func syncDevice(sim SimulatorControl, d db.Device) error {
 	if d.Route == nil || d.SimStatus == db.SimStatusStopped {
 		return sim.Clear(d.ID)
 	}
-	return sim.Publish(d.ID, simcontrol.Command{
+	cmd := simcontrol.Command{
 		State:    d.SimStatus,
 		Route:    d.Route,
-		SpeedKmh: simcontrol.DefaultSpeedKmh,
-	})
+		SpeedKmh: d.SimSpeedKmh,
+	}
+	if d.LastLat != nil && d.LastLon != nil {
+		cmd.From = &simcontrol.Position{Lat: *d.LastLat, Lon: *d.LastLon}
+	}
+	return sim.Publish(d.ID, cmd)
 }
 
 // SyncAllToSimulator re-publishes every device's state. It runs once at
@@ -51,6 +56,29 @@ func SyncAllToSimulator(ctx context.Context, queries *db.Queries, sim SimulatorC
 		}
 	}
 	return nil
+}
+
+// ResyncInterval is how often KeepSimulatorInSync re-publishes every
+// machine's state.
+const ResyncInterval = 10 * time.Second
+
+// KeepSimulatorInSync re-publishes every machine's state, with its latest
+// position, every ResyncInterval until ctx is cancelled. The retained
+// commands then never hold a position older than that, so a simulator that
+// restarts on its own picks its machines up close to where they were.
+func KeepSimulatorInSync(ctx context.Context, queries *db.Queries, sim SimulatorControl) {
+	ticker := time.NewTicker(ResyncInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := SyncAllToSimulator(ctx, queries, sim); err != nil {
+				log.Printf("simcontrol: periodic sync failed: %v", err)
+			}
+		}
+	}
 }
 
 // lineString is just enough of GeoJSON to validate a route before it is

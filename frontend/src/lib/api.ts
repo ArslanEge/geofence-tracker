@@ -1,10 +1,18 @@
 import { API_BASE_URL } from './config';
 import type {
+  ActivityEntry,
   Alarm,
+  CoverageList,
+  DailyReport,
   Device,
-  Geofence,
+  FieldActivity,
+  FieldCoverage,
+  FieldRules,
   GeoJSONLineString,
   GeoJSONPolygon,
+  Geofence,
+  MachineChanges,
+  MachineCoverage,
   SimAction,
   Track,
 } from './types';
@@ -140,5 +148,91 @@ export async function getTrack(token: string, deviceId: string, from: Date, to: 
   const res = await fetch(`${API_BASE_URL}/devices/${deviceId}/history?${params}`, {
     headers: authHeaders(token),
   });
+  return handle(res);
+}
+
+export async function updateDevice(token: string, id: string, changes: MachineChanges): Promise<Device> {
+  const res = await fetch(`${API_BASE_URL}/devices/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify(changes),
+  });
+  return handle(res);
+}
+
+export async function setFieldRules(token: string, id: string, rules: FieldRules): Promise<Geofence> {
+  const res = await fetch(`${API_BASE_URL}/geofences/${id}/rules`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify(rules),
+  });
+  return handle(res);
+}
+
+// The statistics endpoints take ?since=&until= (RFC 3339).
+export interface Range {
+  since: Date;
+  until: Date;
+}
+
+function rangeParams(range: Range, extra: Record<string, string> = {}): string {
+  return new URLSearchParams({
+    since: range.since.toISOString(),
+    until: range.until.toISOString(),
+    ...extra,
+  }).toString();
+}
+
+export async function getCoverage(token: string, range: Range): Promise<CoverageList> {
+  const res = await fetch(`${API_BASE_URL}/geofences/coverage?${rangeParams(range)}`, {
+    headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+export async function getMachineCoverage(token: string, id: string, range: Range): Promise<MachineCoverage> {
+  const res = await fetch(`${API_BASE_URL}/devices/${id}/coverage?${rangeParams(range)}`, {
+    headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+export async function getFieldCoverage(token: string, id: string, range: Range): Promise<FieldCoverage> {
+  const res = await fetch(`${API_BASE_URL}/geofences/${id}/coverage?${rangeParams(range)}`, {
+    headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+export async function getFieldActivity(token: string, id: string, range: Range): Promise<FieldActivity> {
+  const res = await fetch(`${API_BASE_URL}/geofences/${id}/activity?${rangeParams(range)}`, {
+    headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+export async function getDailyReport(token: string, range: Range): Promise<DailyReport> {
+  const res = await fetch(`${API_BASE_URL}/reports/daily?${rangeParams(range)}`, {
+    headers: authHeaders(token),
+  });
+  return handle(res);
+}
+
+// The same report as a CSV file. It needs the Authorization header, so it
+// is fetched here and handed to the browser as a download afterwards.
+export async function getDailyReportCsv(token: string, range: Range): Promise<Blob> {
+  const res = await fetch(`${API_BASE_URL}/reports/daily?${rangeParams(range, { format: 'csv' })}`, {
+    headers: authHeaders(token),
+  });
+  if (!res.ok) await handle(res);
+  return res.blob();
+}
+
+// Newest first; pass the oldest occurred_at seen so far as "before" to
+// load the next page.
+export async function listActivity(token: string, limit: number, before?: string): Promise<ActivityEntry[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (before) params.set('before', before);
+  const res = await fetch(`${API_BASE_URL}/activity?${params}`, { headers: authHeaders(token) });
   return handle(res);
 }

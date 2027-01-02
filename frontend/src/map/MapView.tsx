@@ -9,7 +9,10 @@ import '@watergis/maplibre-gl-terradraw/dist/maplibre-gl-terradraw.css';
 // ?url import makes Vite copy it into the build and gives us its address.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
-import { machineStatus, STATUS_COLORS } from '../lib/status';
+import { machineStatus } from '../lib/status';
+import { useTheme } from '../lib/theme';
+import { tintBaseMap } from './baseMap';
+import { MAP_PALETTES, MAP_STYLES } from './mapColors';
 import type {
   Device,
   Geofence,
@@ -20,8 +23,6 @@ import type {
 
 maplibregl.setWorkerUrl(workerUrl);
 
-// A calm, grey base map so fields, routes and machines stand out.
-const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 const LABEL_FONT = ['Noto Sans Regular'];
 const DEFAULT_CENTER: [number, number] = [13.405, 52.52];
 
@@ -32,11 +33,17 @@ export interface MapViewProps {
   devices: Device[];
   selectedDeviceId?: string | null;
   highlightFieldId?: string | null;
+  // Fields as outlines only, without their green fill (e.g. while drawing).
+  outlineFields?: boolean;
   showRoutes?: boolean;
   // A machine's past positions, drawn as a line; the map zooms to it.
   track?: TrackPoint[] | null;
   // A single position to mark, e.g. the replay position.
   replayPoint?: TrackPoint | null;
+  // The name written next to it, as next to a live machine.
+  replayLabel?: string;
+  // The worked part of a field (coverage), drawn over the field.
+  workedArea?: GeoJSON.Geometry | null;
   // A shape that was just drawn and is waiting to be named or saved.
   pendingShape?: GeoJSONPolygon | GeoJSONLineString | null;
   // While set, a click-to-draw tool is active on the map.
@@ -52,6 +59,7 @@ export interface MapViewProps {
 const SOURCES = {
   fields: 'fields',
   fieldLabels: 'field-labels',
+  worked: 'worked',
   routes: 'routes',
   track: 'track',
   pending: 'pending',
@@ -76,13 +84,18 @@ function collectBounds(props: MapViewProps): maplibregl.LngLatBounds | null {
     if (d.last_lat !== null && d.last_lon !== null) add(d.last_lon, d.last_lat);
     d.route?.coordinates.forEach(([lng, lat]) => add(lng, lat));
   }
-  if (props.fitTo === 'all') {
+  // A machine that has no position or route yet: show the fields instead.
+  if ((props.fitTo ?? 'all') === 'all' || !any) {
     for (const g of props.geofences) g.area.coordinates[0]?.forEach(([lng, lat]) => add(lng, lat));
   }
   return any ? bounds : null;
 }
 
 export default function MapView(props: MapViewProps) {
+  // The map is built again when the theme changes: the base map and every
+  // layer colour depend on it.
+  const theme = useTheme();
+  const colors = MAP_PALETTES[theme];
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const drawRef = useRef<MaplibreTerradrawControl | null>(null);
@@ -92,12 +105,20 @@ export default function MapView(props: MapViewProps) {
   // The map's event handlers are set up once; this ref lets them see the
   // latest props. Declared before the other effects, so it runs first.
   const propsRef = useRef(props);
+  const themeRef = useRef(theme);
   useEffect(() => {
     propsRef.current = props;
+    themeRef.current = theme;
   });
 
   function setData(id: string, data: GeoJSON.FeatureCollection) {
     (mapRef.current?.getSource(id) as GeoJSONSource | undefined)?.setData(data);
+  }
+
+  function syncFieldFill() {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    map.setLayoutProperty('fields-fill', 'visibility', propsRef.current.outlineFields ? 'none' : 'visible');
   }
 
   function syncFields() {
@@ -129,6 +150,15 @@ export default function MapView(props: MapViewProps) {
     });
   }
 
+  function syncWorked() {
+    if (!loadedRef.current) return;
+    const area = propsRef.current.workedArea;
+    setData(SOURCES.worked, {
+      type: 'FeatureCollection',
+      features: area ? [{ type: 'Feature', properties: {}, geometry: area }] : [],
+    });
+  }
+
   function syncMachines() {
     if (!loadedRef.current) return;
     const { devices, selectedDeviceId, showRoutes = true } = propsRef.current;
@@ -153,7 +183,7 @@ export default function MapView(props: MapViewProps) {
           properties: {
             id: d.id,
             name: d.name,
-            color: STATUS_COLORS[machineStatus(d)],
+            color: MAP_PALETTES[themeRef.current].status[machineStatus(d)],
             selected: d.id === selectedDeviceId,
           },
           geometry: { type: 'Point', coordinates: [d.last_lon as number, d.last_lat as number] },
@@ -191,7 +221,13 @@ export default function MapView(props: MapViewProps) {
     setData(SOURCES.replay, {
       type: 'FeatureCollection',
       features: point
-        ? [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [point.lon, point.lat] } }]
+        ? [
+            {
+              type: 'Feature',
+              properties: { name: propsRef.current.replayLabel ?? '' },
+              geometry: { type: 'Point', coordinates: [point.lon, point.lat] },
+            },
+          ]
         : [],
     });
   }
@@ -221,6 +257,9 @@ export default function MapView(props: MapViewProps) {
     const terraDraw = draw.getTerraDrawInstance();
     const mode = propsRef.current.drawMode;
     if (mode) {
+      // Terra Draw only starts itself on the map's load event, which has
+      // already passed here; start it before giving it a mode.
+      draw.activate();
       terraDraw?.setMode(mode);
     } else if (terraDraw?.enabled) {
       // Drop any half-drawn shape and go back to plain map interaction.
@@ -235,15 +274,25 @@ export default function MapView(props: MapViewProps) {
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: MAP_STYLE,
+      style: MAP_STYLES[theme],
       center: DEFAULT_CENTER,
       zoom: 11,
       attributionControl: { compact: true },
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    // Full screen takes the whole frame, so the legend and banners go along.
+    const frame = containerRef.current.closest<HTMLElement>('[data-map-frame]') ?? undefined;
+    map.addControl(new maplibregl.FullscreenControl({ container: frame }), 'top-right');
 
     map.on('load', () => {
+      // Start with the map credits folded into their (i) button; they open
+      // on click. MapLibre opens them on wide maps until the first drag.
+      const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
+      credits?.classList.remove('maplibregl-compact-show');
+      credits?.removeAttribute('open');
+
+      if (colors.base) tintBaseMap(map, colors.base);
       for (const id of Object.values(SOURCES)) map.addSource(id, { type: 'geojson', data: EMPTY });
 
       map.addLayer({
@@ -251,23 +300,29 @@ export default function MapView(props: MapViewProps) {
         type: 'fill',
         source: SOURCES.fields,
         paint: {
-          'fill-color': '#DCEFD3',
-          'fill-opacity': ['case', ['get', 'highlighted'], 0.85, 0.55],
+          'fill-color': colors.field,
+          'fill-opacity': ['case', ['get', 'highlighted'], colors.fieldHighlightOpacity, colors.fieldOpacity],
         },
+      });
+      map.addLayer({
+        id: 'worked-fill',
+        type: 'fill',
+        source: SOURCES.worked,
+        paint: { 'fill-color': colors.worked, 'fill-opacity': 0.55 },
       });
       map.addLayer({
         id: 'fields-outline',
         type: 'line',
         source: SOURCES.fields,
         layout: { 'line-join': 'round' },
-        paint: { 'line-color': '#15803D', 'line-width': ['case', ['get', 'highlighted'], 3, 2] },
+        paint: { 'line-color': colors.fieldLine, 'line-width': ['case', ['get', 'highlighted'], 3, 2] },
       });
       map.addLayer({
         id: 'fields-label',
         type: 'symbol',
         source: SOURCES.fieldLabels,
         layout: { 'text-field': ['get', 'name'], 'text-font': LABEL_FONT, 'text-size': 12 },
-        paint: { 'text-color': '#166534', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.5 },
+        paint: { 'text-color': colors.fieldLabel, 'text-halo-color': colors.outline, 'text-halo-width': 1.5 },
       });
 
       map.addLayer({
@@ -276,7 +331,7 @@ export default function MapView(props: MapViewProps) {
         source: SOURCES.routes,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#D97706',
+          'line-color': colors.route,
           'line-width': ['case', ['get', 'selected'], 3.5, 2],
           'line-opacity': ['case', ['get', 'selected'], 1, 0.6],
           'line-dasharray': [2, 1.5],
@@ -288,14 +343,14 @@ export default function MapView(props: MapViewProps) {
         type: 'fill',
         source: SOURCES.pending,
         filter: ['==', ['geometry-type'], 'Polygon'],
-        paint: { 'fill-color': '#DCEFD3', 'fill-opacity': 0.6 },
+        paint: { 'fill-color': colors.field, 'fill-opacity': colors.fieldHighlightOpacity },
       });
       map.addLayer({
         id: 'pending-line',
         type: 'line',
         source: SOURCES.pending,
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#15803D', 'line-width': 2.5, 'line-dasharray': [2, 1.5] },
+        paint: { 'line-color': colors.fieldLine, 'line-width': 2.5, 'line-dasharray': [2, 1.5] },
       });
 
       map.addLayer({
@@ -303,7 +358,7 @@ export default function MapView(props: MapViewProps) {
         type: 'line',
         source: SOURCES.track,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#166534', 'line-width': 3.5, 'line-opacity': 0.85 },
+        paint: { 'line-color': colors.track, 'line-width': 3.5, 'line-opacity': 0.85 },
       });
 
       map.addLayer({
@@ -320,7 +375,7 @@ export default function MapView(props: MapViewProps) {
         paint: {
           'circle-radius': ['case', ['get', 'selected'], 8, 6.5],
           'circle-color': ['get', 'color'],
-          'circle-stroke-color': '#FFFFFF',
+          'circle-stroke-color': colors.outline,
           'circle-stroke-width': 2.5,
         },
       });
@@ -336,19 +391,35 @@ export default function MapView(props: MapViewProps) {
           'text-offset': [1, 0],
           'text-optional': true,
         },
-        paint: { 'text-color': '#14231A', 'text-halo-color': '#FFFFFF', 'text-halo-width': 2 },
+        paint: { 'text-color': colors.label, 'text-halo-color': colors.outline, 'text-halo-width': 2 },
       });
 
+      // The replay position looks like a live machine: on History the live
+      // marker is hidden, so there is only one machine on the map.
       map.addLayer({
         id: 'replay-circle',
         type: 'circle',
         source: SOURCES.replay,
         paint: {
-          'circle-radius': 8,
-          'circle-color': '#EE9A22',
-          'circle-stroke-color': '#FFFFFF',
-          'circle-stroke-width': 3,
+          'circle-radius': 6.5,
+          'circle-color': colors.status.working,
+          'circle-stroke-color': colors.outline,
+          'circle-stroke-width': 2.5,
         },
+      });
+      map.addLayer({
+        id: 'replay-label',
+        type: 'symbol',
+        source: SOURCES.replay,
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': LABEL_FONT,
+          'text-size': 12,
+          'text-anchor': 'left',
+          'text-offset': [1, 0],
+          'text-optional': true,
+        },
+        paint: { 'text-color': colors.label, 'text-halo-color': colors.outline, 'text-halo-width': 2 },
       });
 
       map.on('click', 'machines-circle', (e: MapLayerMouseEvent) => {
@@ -383,10 +454,12 @@ export default function MapView(props: MapViewProps) {
 
       loadedRef.current = true;
       syncFields();
+      syncWorked();
       syncMachines();
       syncTrack(true);
       syncReplay();
       syncPending();
+      syncFieldFill();
       syncDrawMode();
       fitOnce();
     });
@@ -399,13 +472,23 @@ export default function MapView(props: MapViewProps) {
       fittedRef.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [theme]);
 
   useEffect(() => {
     syncFields();
     fitOnce();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.geofences, props.highlightFieldId]);
+
+  useEffect(() => {
+    syncFieldFill();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.outlineFields]);
+
+  useEffect(() => {
+    syncWorked();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.workedArea]);
 
   useEffect(() => {
     syncMachines();
@@ -421,7 +504,7 @@ export default function MapView(props: MapViewProps) {
   useEffect(() => {
     syncReplay();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.replayPoint]);
+  }, [props.replayPoint, props.replayLabel]);
 
   useEffect(() => {
     syncPending();

@@ -38,6 +38,8 @@ type Device struct {
 
 	Kind          string  `json:"kind"`
 	WorkingWidthM float64 `json:"working_width_m"`
+	// SimSpeedKmh is how fast the simulator drives the machine.
+	SimSpeedKmh float64 `json:"sim_speed_kmh"`
 	// Speed and direction between the last two positions (see
 	// internal/geo); nil until they can be worked out.
 	LastSpeedKmh   *float64 `json:"last_speed_kmh"`

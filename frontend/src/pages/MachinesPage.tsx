@@ -3,20 +3,23 @@ import type { FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import Button from '../components/Button';
 import Card from '../components/Card';
-import ConfirmButton from '../components/ConfirmButton';
 import EmptyState from '../components/EmptyState';
-import { PlusIcon } from '../components/icons';
+import { ChevronRightIcon, PlusIcon } from '../components/icons';
 import StatusPill from '../components/StatusPill';
 import { useAppData } from '../data/context';
+import { useToasts } from '../feedback/toasts';
 import PageHeader from '../layout/PageHeader';
-import { countWord, formatRelative, plural } from '../lib/format';
-import { fieldsContaining } from '../lib/geo';
+import { formatDistance, formatRelative } from '../lib/format';
+import { fieldNow, routeLengthM } from '../lib/geo';
+import FieldNowText from '../components/FieldNow';
+import { KIND_LABELS } from '../lib/machines';
 import { machineStatus, STATUS_LABELS, STATUS_ORDER } from '../lib/status';
 import type { MachineStatus } from '../lib/status';
 import { useNow } from '../lib/useNow';
 
 function AddMachineForm({ onDone }: { onDone: () => void }) {
   const { createDevice } = useAppData();
+  const toasts = useToasts();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,6 +36,7 @@ function AddMachineForm({ onDone }: { onDone: () => void }) {
     const device = await createDevice(trimmed);
     setBusy(false);
     if (device) {
+      toasts.success(`Machine ${device.name} added.`);
       onDone();
       navigate(`/machines/${device.id}`);
     }
@@ -76,7 +80,8 @@ function AddMachineForm({ onDone }: { onDone: () => void }) {
 const FILTERS: (MachineStatus | 'all')[] = ['all', ...STATUS_ORDER];
 
 export default function MachinesPage() {
-  const { devices, geofences, deleteDevice, loaded } = useAppData();
+  const navigate = useNavigate();
+  const { devices, geofences, loaded } = useAppData();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<MachineStatus | 'all'>('all');
   const now = useNow();
@@ -92,11 +97,6 @@ export default function MachinesPage() {
     <>
       <PageHeader
         title="Machines"
-        summary={
-          devices.length === 0
-            ? 'No machines yet.'
-            : `${countWord(devices.length)} ${plural(devices.length, 'machine', 'machines')}. Each one can drive a route in the simulation.`
-        }
         actions={
           <Button variant="primary" icon={<PlusIcon />} onClick={() => setAdding(true)} disabled={adding}>
             Add machine
@@ -142,47 +142,53 @@ export default function MachinesPage() {
                 </div>
               }
             >
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full border-collapse text-left text-[13.5px] whitespace-nowrap">
                   <thead>
                     <tr className="border-y border-line bg-sunken text-[12.5px] text-muted">
                       <th className="px-5 py-2 font-medium">Machine</th>
+                      <th className="px-3 py-2 font-medium">Kind</th>
                       <th className="px-3 py-2 font-medium">Status</th>
                       <th className="px-3 py-2 font-medium">Field now</th>
                       <th className="px-3 py-2 font-medium">Route</th>
                       <th className="px-3 py-2 font-medium">Last seen</th>
-                      <th className="px-5 py-2 text-right font-medium">
-                        <span className="sr-only">Actions</span>
+                      <th className="w-10 px-3 py-2">
+                        <span className="sr-only">Open</span>
                       </th>
                     </tr>
                   </thead>
                   <tbody>
                     {shown.map((d) => {
-                      const fields = fieldsContaining(d, geofences);
                       return (
-                        <tr key={d.id} className="border-b border-line-soft last:border-b-0">
+                        // The whole row opens the machine; the name is the link for the
+                        // keyboard and screen readers, a click anywhere else does the same.
+                        <tr
+                          key={d.id}
+                          onClick={(e) => {
+                            if (!(e.target as HTMLElement).closest('a, button')) navigate(`/machines/${d.id}`);
+                          }}
+                          className="group cursor-pointer border-b border-line-soft last:border-b-0 hover:bg-sunken"
+                        >
                           <td className="px-5 py-[11px] font-semibold">
-                            <Link to={`/machines/${d.id}`} className="text-ink no-underline hover:text-primary hover:underline">
+                            {/* No link colour of its own: the row shows where it goes. */}
+                            <Link to={`/machines/${d.id}`} className="rounded-sm text-ink no-underline">
                               {d.name}
                             </Link>
+                          </td>
+                          <td className="px-3 py-[11px] text-ink-soft">
+                            {KIND_LABELS[d.kind]}
                           </td>
                           <td className="px-3 py-[11px]">
                             <StatusPill status={machineStatus(d)} />
                           </td>
                           <td className="px-3 py-[11px] text-ink-soft">
-                            {d.last_lat === null ? (
-                              <span className="text-muted">No position yet</span>
-                            ) : fields.length ? (
-                              fields.map((f) => f.name).join(', ')
-                            ) : (
-                              <span className="text-muted">Outside fields</span>
-                            )}
+                            <FieldNowText value={fieldNow(d, geofences)} />
                           </td>
                           <td className="px-3 py-[11px]">
                             {d.route ? (
-                              <span className="text-ink-soft">{d.route.coordinates.length} points</span>
+                              <span className="text-ink-soft">{formatDistance(routeLengthM(d.route))}</span>
                             ) : (
-                              <Link to={`/routes?machine=${d.id}`} className="font-semibold text-primary-hover">
+                              <Link to={`/machines/${d.id}?draw=1`} className="font-semibold text-link">
                                 Draw route
                               </Link>
                             )}
@@ -190,15 +196,15 @@ export default function MachinesPage() {
                           <td className="px-3 py-[11px] whitespace-nowrap text-muted">
                             {d.last_seen_at ? formatRelative(d.last_seen_at, now) : 'Never'}
                           </td>
-                          <td className="px-5 py-2 text-right">
-                            <ConfirmButton label="Delete" confirmLabel="Confirm delete" onConfirm={() => deleteDevice(d.id)} />
+                          <td className="px-3 py-[11px] text-right">
+                            <ChevronRightIcon className="inline text-muted opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100" />
                           </td>
                         </tr>
                       );
                     })}
                     {shown.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-5 py-5 text-muted">
+                        <td colSpan={7} className="px-5 py-5 text-muted">
                           No {filter === 'all' ? '' : STATUS_LABELS[filter as MachineStatus].toLowerCase()} machines.
                         </td>
                       </tr>

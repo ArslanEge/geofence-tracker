@@ -12,12 +12,13 @@ export const STATUS_LABELS: Record<MachineStatus, string> = {
   no_signal: 'No signal',
 };
 
-// Marker and dot colours (DESIGN.md colors.status).
+// Dot and bar colours (DESIGN.md colors.status). They are CSS variables,
+// so they follow the theme; the map has its own copy in map/mapColors.ts.
 export const STATUS_COLORS: Record<MachineStatus, string> = {
-  working: '#16A34A',
-  paused: '#D97706',
-  stopped: '#A3ADA1',
-  no_signal: '#DC2626',
+  working: 'var(--color-working)',
+  paused: 'var(--color-paused)',
+  stopped: 'var(--color-stopped)',
+  no_signal: 'var(--color-danger)',
 };
 
 export function machineStatus(device: Device): MachineStatus {

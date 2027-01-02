@@ -33,6 +33,8 @@ export interface Device {
   created_at: string;
   kind: MachineKind;
   working_width_m: number;
+  // How fast the simulator drives it along its route.
+  sim_speed_kmh: number;
   // Speed and direction between the last two positions (0 = north).
   last_speed_kmh: number | null;
   last_heading_deg: number | null;
@@ -47,6 +49,125 @@ export interface Geofence {
   name: string;
   area: GeoJSONPolygon;
   created_at: string;
+  // Rules; null when the field has none.
+  speed_limit_kmh: number | null;
+  max_stay_minutes: number | null;
+  area_ha: number;
+  // Counted when the list was loaded; the pages work it out live from the
+  // machines' positions instead.
+  machines_inside: number;
+}
+
+export interface FieldRules {
+  speed_limit_kmh: number | null;
+  max_stay_minutes: number | null;
+}
+
+// A time range as the statistics endpoints echo it back.
+export interface TimeRange {
+  since: string;
+  until: string;
+}
+
+// How much of a field the machines worked in a time range.
+export interface Coverage {
+  geofence_id: string;
+  area_ha: number;
+  worked_ha: number;
+  // The worked part of the field; only in the single-field response.
+  worked_area?: GeoJSON.Geometry;
+}
+
+export interface CoverageList extends TimeRange {
+  fields: Coverage[];
+}
+
+export interface FieldCoverage extends TimeRange, Coverage {}
+
+// The field ground one machine worked; no worked_area when it worked none.
+export interface MachineCoverage extends TimeRange {
+  worked_ha: number;
+  worked_area?: GeoJSON.Geometry;
+}
+
+// One stay of a machine in a field; exited_at is null while it is inside.
+export interface Visit {
+  device_id: string;
+  device_name: string;
+  geofence_id: string;
+  geofence_name: string;
+  entered_at: string;
+  exited_at: string | null;
+}
+
+export interface MachineTime {
+  device_id: string;
+  device_name: string;
+  visits: number;
+  time_inside_s: number;
+}
+
+// Machine-minutes spent in the field in the hour that starts at "start".
+export interface HourSlot {
+  start: string;
+  machine_minutes: number;
+}
+
+export interface FieldActivity extends TimeRange {
+  visits: Visit[];
+  machines: MachineTime[];
+  hourly: HourSlot[];
+}
+
+// One machine's line in the daily report.
+export interface ReportRow {
+  device_id: string;
+  device_name: string;
+  kind: MachineKind;
+  positions: number;
+  distance_m: number;
+  moving_s: number;
+  max_speed_kmh: number | null;
+  avg_moving_speed_kmh: number | null;
+  time_in_fields_s: number;
+  fields_visited: number;
+  alerts: number;
+  rule_breaks: number;
+}
+
+export interface DailyReport extends TimeRange {
+  machines: ReportRow[];
+}
+
+export type ActivityAction =
+  | 'machine_added'
+  | 'machine_updated'
+  | 'machine_deleted'
+  | 'route_set'
+  | 'simulation_started'
+  | 'simulation_paused'
+  | 'simulation_stopped'
+  | 'field_added'
+  | 'field_deleted'
+  | 'field_rules_changed';
+
+// One line of the activity log. Names are copied in when it is written,
+// so the line still reads right after the machine or field is deleted.
+export interface ActivityEntry {
+  id: number;
+  action: ActivityAction;
+  subject_type: 'machine' | 'field';
+  subject_id: string | null;
+  subject_name: string;
+  detail: string;
+  occurred_at: string;
+}
+
+export interface MachineChanges {
+  name?: string;
+  kind?: MachineKind;
+  working_width_m?: number;
+  sim_speed_kmh?: number;
 }
 
 export type AlarmKind = 'enter' | 'exit' | 'speed' | 'max_stay' | 'no_signal';
@@ -66,7 +187,6 @@ export interface Alarm {
   lat: number;
   lon: number;
   occurred_at: string;
-  reviewed_at: string | null;
 }
 
 export interface TrackPoint {

@@ -31,6 +31,7 @@ import (
 	"geofence-tracker/backend/internal/realtime"
 	"geofence-tracker/backend/internal/reports"
 	reportsdb "geofence-tracker/backend/internal/reports/db"
+	"geofence-tracker/backend/internal/seed"
 	"geofence-tracker/backend/internal/server"
 	"geofence-tracker/backend/internal/simcontrol"
 	"geofence-tracker/backend/internal/telemetry"
@@ -55,6 +56,15 @@ func main() {
 		log.Fatalf("unable to connect to database: %v", err)
 	}
 	defer pool.Close()
+
+	// Runs before the MQTT connection below, so the seeded machines' states
+	// are sent to the simulator together with everything else.
+	if cfg.Seed {
+		account := seed.Account{Email: cfg.DemoEmail, Password: cfg.DemoPassword}
+		if err := seed.Run(ctx, pool, account, time.Now()); err != nil {
+			log.Fatalf("seeding the demo farm failed: %v", err)
+		}
+	}
 
 	devicesQueries := devicesdb.New(pool)
 
@@ -86,6 +96,10 @@ func main() {
 	}
 	defer mqttClient.Disconnect(250)
 
+	// Keeps the simulator's retained commands, with each machine's latest
+	// position, fresh even if the simulator restarts on its own.
+	go devices.KeepSimulatorInSync(ctx, devicesQueries, simcontrol.NewPublisher(mqttClient))
+
 	// Raises a "no_signal" alert when a running machine goes quiet. A
 	// missing message can't trigger anything, so this checks on a timer.
 	go alarms.WatchSignal(ctx, pool, hub)
@@ -99,7 +113,7 @@ func main() {
 		Devices:    devices.NewHandler(devicesQueries, simcontrol.NewPublisher(mqttClient), hub, activityLog),
 		Geofences:  geofence.NewHandler(geofencedb.New(pool), activityLog),
 		FieldStats: fieldstats.NewHandler(fieldStatsQueries),
-		Alarms:     alarms.NewHandler(alarmsdb.New(pool), hub, activityLog),
+		Alarms:     alarms.NewHandler(alarmsdb.New(pool)),
 		History:    history.NewHandler(historydb.New(pool)),
 		Reports:    reports.NewHandler(reportsdb.New(pool), devicesQueries, fieldStatsQueries),
 		Activity:   activity.NewHandler(activityQueries),
@@ -131,6 +145,13 @@ func main() {
 	// the browsers reconnect to the next backend.
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
+	}
+
+	// Leave every machine's latest position in the simulator's retained
+	// commands, so a simulator started after this picks them up where they
+	// are instead of where they were at the last periodic sync.
+	if err := devices.SyncAllToSimulator(shutdownCtx, devicesQueries, simcontrol.NewPublisher(mqttClient)); err != nil {
+		log.Printf("shutdown: final simulator sync failed: %v", err)
 	}
 	log.Println("stopped")
 }

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router';
 import Button from '../components/Button';
 import EmptyState from '../components/EmptyState';
 import { PauseIcon, PlayIcon } from '../components/icons';
+import Select from '../components/Select';
 import { useAppData } from '../data/context';
 import PageHeader from '../layout/PageHeader';
 import { formatTime } from '../lib/format';
@@ -19,9 +20,6 @@ const RANGES = [
 
 // Replay runs this many times faster than real time.
 const SPEEDS = [1, 5, 20, 60];
-
-const selectClass =
-  'h-10 rounded-md border border-line bg-surface px-3 text-sm text-ink outline-none focus:border-primary';
 
 // The position at time t (ms), interpolated between the two nearest points.
 function positionAt(points: TrackPoint[], times: number[], t: number): TrackPoint {
@@ -108,20 +106,16 @@ function useReplay(track: Track) {
           className="min-w-[160px] flex-1 accent-primary"
         />
         <span className="w-12 text-[13.5px] font-semibold">{formatTime(new Date(t))}</span>
-        <label className="flex items-center gap-2 text-[13px] text-muted">
-          Speed
-          <select
-            value={speed}
-            onChange={(e) => setSpeed(Number(e.target.value))}
-            className="h-8 rounded-md border border-line bg-surface px-2 text-[13px] text-ink"
-          >
-            {SPEEDS.map((s) => (
-              <option key={s} value={s}>
-                {s}×
-              </option>
-            ))}
-          </select>
-        </label>
+        <span className="flex items-center gap-2 text-[13px] text-muted">
+          <label htmlFor="replay-speed">Speed</label>
+          <Select
+            id="replay-speed"
+            size="xs"
+            value={String(speed)}
+            onValueChange={(v) => setSpeed(Number(v))}
+            options={SPEEDS.map((s) => ({ value: String(s), label: `${s}×` }))}
+          />
+        </span>
       </div>
     ),
   };
@@ -130,21 +124,23 @@ function useReplay(track: Track) {
 // Keyed by track, so the replay state resets whenever a new track is loaded.
 function TrackView({ track }: { track: Track }) {
   const { geofences, devices } = useAppData();
+  const name = devices.find((d) => d.id === track.device_id)?.name;
   const { point, controls } = useReplay(track);
-  const device = devices.filter((d) => d.id === track.device_id);
 
   return (
     <>
       <MapFrame
         frameClassName="min-h-[440px]"
         geofences={geofences}
-        devices={device}
+        // No live marker: next to the replay dot it reads as a second machine.
+        devices={[]}
         showRoutes={false}
         fitTo="none"
         track={track.points}
         replayPoint={point}
+        replayLabel={name}
         label="Map of the machine's track"
-        overlay={<MapLegend routes={false} track />}
+        overlay={<MapLegend statuses={false} routes={false} track />}
       />
       {controls}
     </>
@@ -160,7 +156,6 @@ export default function HistoryPage() {
 
   const sorted = [...devices].sort((a, b) => a.name.localeCompare(b.name));
   const machineId = params.get('machine') ?? sorted[0]?.id ?? '';
-  const machine = devices.find((d) => d.id === machineId);
 
   async function show() {
     if (!machineId) return;
@@ -179,11 +174,6 @@ export default function HistoryPage() {
     <>
       <PageHeader
         title="History and replay"
-        summary={
-          showing && first && last
-            ? `${machine?.name ?? 'Machine'}: ${showing.points.length} positions from ${formatTime(first.timestamp)} to ${formatTime(last.timestamp)}.`
-            : 'Pick a machine and a time range to see where it went.'
-        }
       />
 
       {loaded && devices.length === 0 ? (
@@ -193,36 +183,37 @@ export default function HistoryPage() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex flex-wrap items-end gap-3 border-b border-line bg-surface px-5 py-3 lg:px-7">
-            <label className="flex flex-col gap-1 text-[13px] font-medium text-ink-soft">
-              Machine
-              <select
+            <div className="flex flex-col gap-1 text-[13px] font-medium text-ink-soft">
+              <label htmlFor="history-machine">Machine</label>
+              <Select
+                id="history-machine"
+                className="min-w-[180px]"
                 value={machineId}
-                onChange={(e) => {
-                  setParams({ machine: e.target.value }, { replace: true });
+                onValueChange={(v) => {
+                  setParams({ machine: v }, { replace: true });
                   setTrack(null);
                 }}
-                className={selectClass}
-              >
-                {sorted.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-[13px] font-medium text-ink-soft">
-              Time range
-              <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className={selectClass}>
-                {RANGES.map((r) => (
-                  <option key={r.minutes} value={r.minutes}>
-                    {r.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                options={sorted.map((d) => ({ value: d.id, label: d.name }))}
+              />
+            </div>
+            <div className="flex flex-col gap-1 text-[13px] font-medium text-ink-soft">
+              <label htmlFor="history-range">Time range</label>
+              <Select
+                id="history-range"
+                className="min-w-[180px]"
+                value={String(minutes)}
+                onValueChange={(v) => setMinutes(Number(v))}
+                options={RANGES.map((r) => ({ value: String(r.minutes), label: r.label }))}
+              />
+            </div>
             <Button variant="primary" onClick={show} disabled={loading || !machineId}>
               {loading ? 'Loading' : 'Show track'}
             </Button>
+            {first && last && showing && (
+              <p className="m-0 ml-auto self-end pb-2.5 text-[13px] text-muted">
+                {showing.points.length} positions, {formatTime(first.timestamp)} to {formatTime(last.timestamp)}
+              </p>
+            )}
           </div>
 
           {showing && showing.points.length > 0 ? (

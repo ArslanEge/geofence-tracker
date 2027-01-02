@@ -12,7 +12,7 @@ interface MapFrameProps extends MapViewProps {
 // absolutely positioned box, so it always knows its height.
 export default function MapFrame({ overlay, frameClassName = '', ...mapProps }: MapFrameProps) {
   return (
-    <div className={`relative min-h-[320px] flex-1 ${frameClassName}`}>
+    <div data-map-frame className={`relative min-h-[320px] flex-1 bg-page ${frameClassName}`}>
       <div className="absolute inset-0">
         <MapView {...mapProps} />
       </div>

@@ -24,7 +24,7 @@ export default function AlertRow({ alarm, linked = true, isNew = false }: AlertR
         {linked ? (
           <Link
             to={`/machines/${alarm.device_id}`}
-            className="text-ink no-underline hover:text-primary hover:underline"
+            className="text-ink no-underline hover:text-link hover:underline"
           >
             {describeAlert(alarm)}
           </Link>

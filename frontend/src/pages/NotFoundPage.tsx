@@ -10,7 +10,7 @@ export default function NotFoundPage() {
         <EmptyState
           title="There is no page at this address."
           action={
-            <Link to="/" className="font-semibold text-primary-hover">
+            <Link to="/" className="font-semibold text-link">
               Go to the dashboard
             </Link>
           }

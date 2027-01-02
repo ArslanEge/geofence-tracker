@@ -2,11 +2,14 @@ package fieldstats
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"geofence-tracker/backend/internal/auth"
 	"geofence-tracker/backend/internal/fieldstats/db"
@@ -59,6 +62,7 @@ func (h *Handler) field(w http.ResponseWriter, r *http.Request, userID uuid.UUID
 	}
 	owned, err := h.queries.GeofenceExists(r.Context(), id, userID)
 	if err != nil {
+		log.Printf("fieldstats: %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "could not load geofence")
 		return uuid.Nil, false
 	}
@@ -84,6 +88,7 @@ func (h *Handler) AllCoverage(w http.ResponseWriter, r *http.Request) {
 		UserID: userID, Since: rng.Since, Until: rng.Until,
 	})
 	if err != nil {
+		log.Printf("fieldstats: %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "could not work out the coverage")
 		return
 	}
@@ -110,10 +115,41 @@ func (h *Handler) Coverage(w http.ResponseWriter, r *http.Request) {
 		UserID: userID, Since: rng.Since, Until: rng.Until, GeofenceID: &id, WithArea: true,
 	})
 	if err != nil || len(fields) != 1 {
+		log.Printf("fieldstats: %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "could not work out the coverage")
 		return
 	}
 	writeJSON(w, http.StatusOK, fieldCoverageResponse{Range: rng, Coverage: fields[0]})
+}
+
+type machineCoverageResponse struct {
+	timerange.Range
+	db.MachineCoverage
+}
+
+// MachineCoverage handles GET /devices/{id}/coverage: the field ground one
+// machine worked, in hectares and as GeoJSON for its map.
+func (h *Handler) MachineCoverage(w http.ResponseWriter, r *http.Request) {
+	userID, rng, ok := h.request(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid device id")
+		return
+	}
+	c, err := h.queries.MachineCoverage(r.Context(), userID, id, rng.Since, rng.Until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	if err != nil {
+		log.Printf("fieldstats: %s %s: %v", r.Method, r.URL.Path, err)
+		writeError(w, http.StatusInternalServerError, "could not work out the coverage")
+		return
+	}
+	writeJSON(w, http.StatusOK, machineCoverageResponse{Range: rng, MachineCoverage: c})
 }
 
 type activityResponse struct {
@@ -137,6 +173,7 @@ func (h *Handler) Activity(w http.ResponseWriter, r *http.Request) {
 	}
 	visits, err := h.queries.ListVisits(r.Context(), userID, rng.Since, rng.Until, &id)
 	if err != nil {
+		log.Printf("fieldstats: %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "could not load the visits")
 		return
 	}
@@ -157,6 +194,7 @@ func (h *Handler) Timeline(w http.ResponseWriter, r *http.Request) {
 	}
 	visits, err := h.queries.ListVisits(r.Context(), userID, rng.Since, rng.Until, nil)
 	if err != nil {
+		log.Printf("fieldstats: %s %s: %v", r.Method, r.URL.Path, err)
 		writeError(w, http.StatusInternalServerError, "could not load the visits")
 		return
 	}

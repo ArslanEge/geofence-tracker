@@ -11,6 +11,12 @@ type Config struct {
 	JWTSecret     string
 	MQTTBrokerURL string
 	Addr          string
+
+	// Seed fills an empty installation with a demo farm at startup
+	// (internal/seed). On unless SEED_DEMO is "false".
+	Seed         bool
+	DemoEmail    string
+	DemoPassword string
 }
 
 // Load reads and validates the environment variables.
@@ -20,6 +26,9 @@ func Load() (Config, error) {
 		JWTSecret:     os.Getenv("JWT_SECRET"),
 		MQTTBrokerURL: os.Getenv("MQTT_BROKER_URL"),
 		Addr:          ":8080",
+		Seed:          os.Getenv("SEED_DEMO") != "false",
+		DemoEmail:     envOr("DEMO_EMAIL", "demo@geofence.test"),
+		DemoPassword:  envOr("DEMO_PASSWORD", "demo1234"),
 	}
 
 	if cfg.DatabaseURL == "" {
@@ -33,4 +42,11 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }

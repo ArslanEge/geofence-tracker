@@ -61,6 +61,7 @@ func NewRouter(h Handlers, jwtSecret string) http.Handler {
 			r.Put("/{id}/route", h.Devices.SetRoute)
 			r.Post("/{id}/simulation", h.Devices.Simulation)
 			r.Get("/{id}/history", h.History.Get)
+			r.Get("/{id}/coverage", h.FieldStats.MachineCoverage)
 		})
 
 		r.Route("/geofences", func(r chi.Router) {
@@ -77,8 +78,6 @@ func NewRouter(h Handlers, jwtSecret string) http.Handler {
 
 		r.Route("/alarms", func(r chi.Router) {
 			r.Get("/", h.Alarms.List)
-			r.Post("/review", h.Alarms.ReviewAll)
-			r.Post("/{id}/review", h.Alarms.Review)
 		})
 
 		r.Get("/timeline", h.FieldStats.Timeline)

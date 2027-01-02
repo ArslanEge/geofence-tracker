@@ -53,8 +53,6 @@ type AlertSummary struct {
 	// PreviousPeriod counts the alerts in the range of the same length
 	// just before this one (yesterday, for a day).
 	PreviousPeriod int64 `json:"previous_period"`
-	// Unreviewed counts every alert not reviewed yet, of any date.
-	Unreviewed int64 `json:"unreviewed"`
 }
 
 func summarizeAlerts(counts []db.AlertCount, hours int) AlertSummary {

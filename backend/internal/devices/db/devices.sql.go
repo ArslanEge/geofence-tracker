@@ -18,7 +18,7 @@ import (
 // scanDevice expects. The route comes back as GeoJSON text (or NULL).
 const deviceColumns = `id, user_id, name, ST_AsGeoJSON(route) AS route, sim_status,
        last_lat, last_lon, last_seen_at, created_at,
-       kind, working_width_m, last_speed_kmh, last_heading_deg,
+       kind, working_width_m, sim_speed_kmh, last_speed_kmh, last_heading_deg,
        ST_LineLocatePoint(route, ST_SetSRID(ST_MakePoint(last_lon, last_lat), 4326)) AS route_progress`
 
 // rowScanner is satisfied by both pgx.Row (single row) and pgx.Rows (one
@@ -32,7 +32,7 @@ func scanDevice(row rowScanner) (Device, error) {
 	var route *string
 	err := row.Scan(&d.ID, &d.UserID, &d.Name, &route, &d.SimStatus,
 		&d.LastLat, &d.LastLon, &d.LastSeenAt, &d.CreatedAt,
-		&d.Kind, &d.WorkingWidthM, &d.LastSpeedKmh, &d.LastHeadingDeg, &d.RouteProgress)
+		&d.Kind, &d.WorkingWidthM, &d.SimSpeedKmh, &d.LastSpeedKmh, &d.LastHeadingDeg, &d.RouteProgress)
 	if err != nil {
 		return d, err
 	}
@@ -222,13 +222,21 @@ func (q *Queries) UpdateDevicePosition(ctx context.Context, id uuid.UUID, p Posi
 
 const updateDeviceDetails = `
 UPDATE devices
-SET name = $3, kind = $4, working_width_m = $5
+SET name = $3, kind = $4, working_width_m = $5, sim_speed_kmh = $6
 WHERE id = $1 AND user_id = $2
 RETURNING ` + deviceColumns
 
+// DeviceDetails is what the user can edit about a machine.
+type DeviceDetails struct {
+	Name          string
+	Kind          string
+	WorkingWidthM float64
+	SimSpeedKmh   float64
+}
+
 // UpdateDeviceDetails changes what the user can edit about a machine.
-func (q *Queries) UpdateDeviceDetails(ctx context.Context, id, userID uuid.UUID, name, kind string, workingWidthM float64) (Device, error) {
-	return scanDevice(q.db.QueryRow(ctx, updateDeviceDetails, id, userID, name, kind, workingWidthM))
+func (q *Queries) UpdateDeviceDetails(ctx context.Context, id, userID uuid.UUID, d DeviceDetails) (Device, error) {
+	return scanDevice(q.db.QueryRow(ctx, updateDeviceDetails, id, userID, d.Name, d.Kind, d.WorkingWidthM, d.SimSpeedKmh))
 }
 
 const markSignalLost = `

@@ -1,20 +1,46 @@
 import { useState } from 'react';
 import { Outlet } from 'react-router';
 import AlertToast from '../components/AlertToast';
+import ToastHost from '../feedback/ToastHost';
 import { CloseIcon, MenuIcon } from '../components/icons';
 import { Logo } from '../components/Logo';
-import { useAppData } from '../data/context';
 import Sidebar from './Sidebar';
 
-// Fixed sidebar on large screens; a top bar with a drawer below 1024 px.
+const COLLAPSED_KEY = 'geofence_sidebar_collapsed';
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+// Fixed sidebar on large screens, which folds down to its icons; a top bar
+// with a drawer below 1024 px.
 export default function AppShell() {
-  const { error, clearError } = useAppData();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+
+  function toggleCollapsed() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(COLLAPSED_KEY, next ? '1' : '0');
+    } catch {
+      // Storage can be unavailable (private mode); the choice then lasts
+      // until the page is reloaded.
+    }
+  }
 
   return (
     <div className="flex min-h-full">
-      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 lg:block">
-        <Sidebar />
+      <aside
+        className={`sticky top-0 z-30 hidden h-screen shrink-0 transition-[width] duration-200 lg:block ${
+          collapsed ? 'w-[68px]' : 'w-[248px]'
+        }`}
+      >
+        <Sidebar collapsed={collapsed} onToggle={toggleCollapsed} />
       </aside>
 
       {menuOpen && (
@@ -25,7 +51,7 @@ export default function AppShell() {
           <button
             type="button"
             aria-label="Close menu"
-            className="flex-1 bg-ink/40"
+            className="flex-1 bg-scrim"
             onClick={() => setMenuOpen(false)}
           />
         </div>
@@ -44,27 +70,12 @@ export default function AppShell() {
           </button>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-4 border-b border-danger-soft bg-danger-soft px-5 py-2.5 text-[13.5px] text-danger-text lg:px-7"
-          >
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={clearError}
-              className="rounded-md px-2 py-1 font-semibold hover:bg-white/60"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
         <main className="flex min-w-0 flex-1 flex-col">
           <Outlet />
         </main>
       </div>
 
+      <ToastHost />
       <AlertToast />
     </div>
   );

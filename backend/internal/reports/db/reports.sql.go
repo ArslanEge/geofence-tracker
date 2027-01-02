@@ -117,14 +117,6 @@ func (q *Queries) CountAlerts(ctx context.Context, userID uuid.UUID, since, unti
 	return n, err
 }
 
-const countUnreviewed = `SELECT count(*) FROM alarms WHERE user_id = $1 AND reviewed_at IS NULL`
-
-func (q *Queries) CountUnreviewed(ctx context.Context, userID uuid.UUID) (int64, error) {
-	var n int64
-	err := q.db.QueryRow(ctx, countUnreviewed, userID).Scan(&n)
-	return n, err
-}
-
 const machinesInFields = `
 SELECT count(DISTINCT v.device_id)
 FROM geofence_visits v

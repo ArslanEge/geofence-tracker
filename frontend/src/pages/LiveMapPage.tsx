@@ -4,8 +4,9 @@ import SimControls from '../components/SimControls';
 import StatusPill, { StatusDot } from '../components/StatusPill';
 import { useAppData } from '../data/context';
 import PageHeader from '../layout/PageHeader';
-import { countWord, formatRelative, plural } from '../lib/format';
-import { fieldsContaining } from '../lib/geo';
+import { formatRelative } from '../lib/format';
+import { fieldNow } from '../lib/geo';
+import FieldNowText from '../components/FieldNow';
 import { machineStatus } from '../lib/status';
 import { useNow } from '../lib/useNow';
 import MapFrame from '../map/MapFrame';
@@ -17,18 +18,12 @@ export default function LiveMapPage() {
   const now = useNow();
 
   const selected = devices.find((d) => d.id === selectedId) ?? null;
-  const onMap = devices.filter((d) => d.last_lat !== null).length;
   const sorted = [...devices].sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <>
       <PageHeader
         title="Live map"
-        summary={
-          devices.length === 0
-            ? 'No machines yet.'
-            : `${countWord(onMap)} of ${countWord(devices.length, true)} ${plural(devices.length, 'machine has', 'machines have')} reported a position.`
-        }
       />
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -56,10 +51,10 @@ export default function LiveMapPage() {
               </div>
               <SimControls device={selected} />
               <div className="flex gap-4 text-[13.5px] font-semibold">
-                <Link to={`/machines/${selected.id}`} className="text-primary-hover">
+                <Link to={`/machines/${selected.id}`} className="text-link">
                   Machine page
                 </Link>
-                <Link to={`/history?machine=${selected.id}`} className="text-primary-hover">
+                <Link to={`/history?machine=${selected.id}`} className="text-link">
                   History
                 </Link>
               </div>
@@ -69,12 +64,11 @@ export default function LiveMapPage() {
           <h2 className="m-0 px-5 pt-4 pb-2 text-[13.5px] font-medium text-muted">Machines</h2>
           {devices.length === 0 ? (
             <p className="m-0 px-5 pb-5 text-[13.5px] text-muted">
-              No machines yet. <Link to="/machines?add=1" className="font-semibold text-primary-hover">Add one</Link>.
+              No machines yet. <Link to="/machines?add=1" className="font-semibold text-link">Add one</Link>.
             </p>
           ) : (
             <ul className="m-0 flex list-none flex-col p-0 pb-3 lg:overflow-y-auto">
               {sorted.map((d) => {
-                const fields = fieldsContaining(d, geofences);
                 const active = d.id === selectedId;
                 return (
                   <li key={d.id}>
@@ -90,11 +84,7 @@ export default function LiveMapPage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold">{d.name}</span>
                         <span className="block truncate text-[12.5px] text-muted">
-                          {d.last_lat === null
-                            ? 'No position yet'
-                            : fields.length
-                              ? `In ${fields.map((f) => f.name).join(', ')}`
-                              : 'Outside fields'}
+                          <FieldNowText value={fieldNow(d, geofences)} live />
                         </span>
                       </span>
                       <span className="shrink-0 text-[12px] text-muted">

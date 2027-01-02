@@ -12,7 +12,6 @@
 //	                                                     start/pause/stop, signal lost
 //	  {"type":"device_deleted","data":{"device_id"}}
 //	  {"type":"alarm","data":<alarm>}                    a new alert
-//	  {"type":"alarms_reviewed","data":{"ids","reviewed_at"}}
 //
 // A browser cannot set an Authorization header on a WebSocket, so the JWT
 // is sent as the first message instead. If it is missing or invalid, the
@@ -32,12 +31,11 @@ import (
 
 // Event types sent to the browser.
 const (
-	EventReady          = "ready"
-	EventPosition       = "position"
-	EventDeviceUpdated  = "device_updated"
-	EventDeviceDeleted  = "device_deleted"
-	EventAlarm          = "alarm"
-	EventAlarmsReviewed = "alarms_reviewed"
+	EventReady         = "ready"
+	EventPosition      = "position"
+	EventDeviceUpdated = "device_updated"
+	EventDeviceDeleted = "device_deleted"
+	EventAlarm         = "alarm"
 )
 
 // Event is one message sent to the browser.
